@@ -18,6 +18,15 @@
 
 #pragma once
 
+#include <cmath>
+#include <algorithm>
+
+// MSVC does not define M_PI without _USE_MATH_DEFINES; keep the DSP file
+// self-contained and portable.
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
