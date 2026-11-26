@@ -1,0 +1,17 @@
+# build artefacts
+Build/
+Build-*/
+dist/
+*.dmg
+*.pkg
+*.zip
+
+# macOS
+.DS_Store
+._*
+
+# IDE
+.vscode/
+.idea/
+*.xcworkspace
+xcuserdata/

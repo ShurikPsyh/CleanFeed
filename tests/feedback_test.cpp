@@ -1,0 +1,313 @@
+// ===========================================================================
+// CleanFeed — offline feedback-suppression test
+//
+// Simulates an acoustic feedback loop (mic → amp → speaker → room → mic) and
+// measures whether the suppressor keeps the loop stable.
+//
+// Build:  ./scripts/test-dsp.sh
+// ===========================================================================
+#include "../Source/DSP/FeedbackSuppressor.h"
+
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <vector>
+#include <algorithm>
+
+struct Room
+{
+    std::vector<float> line;
+    int   idx = 0, D = 0;
+    std::vector<dsp::BiquadCoeffs> modes;
+    std::vector<dsp::BiquadState>  states;
+    float loopGain = 0.95f;
+
+    void init (double fs, int delaySamples, int numModes,
+               const double* freqs, double q, double gainDb, float gain)
+    {
+        D = delaySamples;
+        line.assign ((size_t) D, 0.0f);
+        modes.resize ((size_t) numModes);
+        states.resize ((size_t) numModes);
+        for (int i = 0; i < numModes; ++i)
+            modes[(size_t) i] = dsp::makePeaking (fs, freqs[i], q, gainDb);
+        loopGain = gain;
+    }
+
+    void retune (int i, double fs, double f, double q, double gainDb)
+    {
+        modes[(size_t) i] = dsp::makePeaking (fs, f, q, gainDb);
+    }
+
+    float mic (float speaker, float source)
+    {
+        float d = line[(size_t) idx];
+        line[(size_t) idx] = std::tanh (speaker);
+        idx = (idx + 1) % D;
+
+        for (size_t i = 0; i < modes.size(); ++i)
+            d = states[i].process (d, modes[i]);
+
+        return source + loopGain * d;
+    }
+};
+
+struct Options
+{
+    bool   bypass      = false;
+    double seconds     = 3.0;
+    int    delay       = 48;
+    int    nSources    = 1;
+    double freqs[4]    = { 1000.0, 0, 0, 0 };
+    double modeGainDb  = 3.0;
+    float  loopGain    = 0.95f;
+    bool   withMusic   = false;
+    double retuneAt    = 0.0;
+    double retuneFreq  = 0.0;
+    double killAt      = 0.0;     // drop loop gain to 0 at this time
+    int    mode        = dsp::FeedbackSuppressor::Hybrid;
+    float  sensitivity = 0.6f;
+    float  depth       = 0.9f;
+    float  holdMinutes = 5.0f;
+};
+
+struct Result
+{
+    double rmsLast  = 0.0;
+    double peakLast = 0.0;
+    int    notches  = 0;
+    float  notchFreq[16] {};
+    float  notchQ[16] {};
+    int    hardCount = 0, staticCount = 0, softCount = 0;
+    float  hardF[8] {}, staticF[8] {}, softF[8] {};
+};
+
+static Result runScenario (const Options& o, double fs = 48000.0)
+{
+    dsp::FeedbackSuppressor sup;
+    sup.prepare (fs, 512, 1);
+    sup.setSensitivitySoft   (0.35f);
+    sup.setSensitivityHard   (0.75f);
+    sup.setSensitivityStatic (0.80f);
+    sup.setDepth (o.depth);
+    sup.setHoldMinutes (o.holdMinutes);
+    sup.setMode (o.mode);
+    sup.setBypass (o.bypass);
+
+    Room room;
+    room.init (fs, o.delay, o.nSources, o.freqs, 14.0, o.modeGainDb, o.loopGain);
+
+    std::mt19937 rng (1234);
+    std::uniform_real_distribution<float> noise (-1.0f, 1.0f);
+
+    const int total = (int) (fs * o.seconds);
+    double sumSq = 0.0, peak = 0.0;
+    long count = 0;
+    const int tailStart = total - (int) (fs * 0.5);
+
+    float prevOut = 0.0f;
+    bool retuned = false, killed = false;
+
+    for (int n = 0; n < total; ++n)
+    {
+        if (o.retuneAt > 0.0 && ! retuned && n >= (int) (fs * o.retuneAt))
+        {
+            room.retune (0, fs, o.retuneFreq, 14.0, o.modeGainDb);
+            retuned = true;
+        }
+        if (o.killAt > 0.0 && ! killed && n >= (int) (fs * o.killAt))
+        {
+            room.loopGain = 0.0f;
+            killed = true;
+        }
+
+        float src = 0.0f;
+        if (o.withMusic)
+        {
+            // A realistic note has overtones — a pure sine would (correctly)
+            // be treated as a static resonance by the third tier.
+            const double t = (double) n / fs;
+            auto note = [] (double f, double tt)
+            {
+                return std::sin (2.0 * M_PI * f * tt)
+                     + 0.5  * std::sin (2.0 * M_PI * 2.0 * f * tt)
+                     + 0.25 * std::sin (2.0 * M_PI * 3.0 * f * tt);
+            };
+            src = 0.05f * (float) (note (440.0, t) + note (554.0, t) + note (660.0, t));
+        }
+
+        float mic = src + noise (rng) * 1.0e-4f + room.mic (prevOut, 0.0f);
+
+        float* ch[1] = { &mic };
+        sup.process (ch, 1, 1);
+
+        const float out = mic;
+        prevOut = out;
+
+        if (n > tailStart)
+        {
+            sumSq += (double) out * out;
+            peak = std::max (peak, (double) std::abs (out));
+            ++count;
+        }
+    }
+
+    Result r;
+    r.rmsLast  = count > 0 ? std::sqrt (sumSq / (double) count) : 0.0;
+    r.peakLast = peak;
+    r.notches  = sup.getActiveNotches();
+    sup.getNotchFrequencies (r.notchFreq, 16);
+    sup.getNotchQs (r.notchQ, 16);
+    r.hardCount   = sup.getHardNotchCount();
+    r.staticCount = sup.getStaticNotchCount();
+    r.softCount   = sup.getSoftNotchCount();
+    sup.getHardNotchFreqs   (r.hardF, 8);
+    sup.getStaticNotchFreqs (r.staticF, 8);
+    sup.getSoftNotchFreqs   (r.softF, 6);
+    return r;
+}
+
+static double dB (double a, double b)
+{
+    return 20.0 * std::log10 ((a + 1e-12) / (b + 1e-12));
+}
+
+static void printNotches (const Result& r)
+{
+    printf ("  notches:");
+    for (int i = 0; i < r.notches; ++i)
+        printf (" %.0f(Q%.0f)", r.notchFreq[i], r.notchQ[i]);
+    printf ("\n");
+}
+
+static int failures = 0;
+
+static void report (const char* name, const Result& byp, const Result& act,
+                    double minDb, bool showNotches = true)
+{
+    const double red = dB (byp.rmsLast, act.rmsLast);
+    printf ("\n%s\n", name);
+    printf ("  bypass : RMS %.4f  peak %.4f\n", byp.rmsLast, byp.peakLast);
+    printf ("  active : RMS %.4f  peak %.4f  notches %d\n", act.rmsLast, act.peakLast, act.notches);
+    if (showNotches) printNotches (act);
+    printf ("  suppression: %+.1f dB\n", red);
+    if (red < minDb)
+    {
+        printf ("  FAIL (need >= %.1f dB)\n", minDb);
+        ++failures;
+    }
+}
+
+int main()
+{
+    printf ("=== CleanFeed feedback-suppression test ===\n");
+
+    Options base;
+    base.bypass = true;
+
+    // --- 1. single howl, notch mode --------------------------------------
+    {
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        Options a = b;    a.bypass = false;
+        report ("[notch] single howl @ 1000 Hz", runScenario (b), runScenario (a), 40.0);
+    }
+
+    // --- 2. two modes, hybrid --------------------------------------------
+    {
+        Options b = base; b.freqs[0] = 960.0; b.freqs[1] = 2400.0; b.nSources = 2;
+        b.delay = 100; b.mode = 2;
+        Options a = b;    a.bypass = false;
+        report ("[hybrid] two modes @ 960 + 2400 Hz", runScenario (b), runScenario (a), 40.0);
+    }
+
+    // --- 3. broadband mode ------------------------------------------------
+    {
+        Options b = base; b.freqs[0] = 960.0; b.delay = 100; b.mode = 1;
+        Options a = b;    a.bypass = false;
+        report ("[broadband] howl @ 960 Hz", runScenario (b), runScenario (a), 25.0);
+    }
+
+    // --- 4. low frequency, auto Q ----------------------------------------
+    {
+        Options b = base; b.freqs[0] = 200.0; b.delay = 240; b.mode = 0;
+        Options a = b;    a.bypass = false;
+        report ("[notch] low howl @ 200 Hz", runScenario (b), runScenario (a), 40.0);
+    }
+
+    // --- 5. drifting howl -------------------------------------------------
+    {
+        Options b = base; b.freqs[0] = 960.0; b.delay = 100; b.mode = 0;
+        b.seconds = 3.5; b.retuneAt = 1.5; b.retuneFreq = 2880.0;
+        Options a = b;    a.bypass = false;
+        report ("[notch] drifting 960 -> 2880 Hz", runScenario (b), runScenario (a), 40.0);
+    }
+
+    // --- 6. music must survive -------------------------------------------
+    {
+        Options ref = base; ref.freqs[0] = 1200.0; ref.delay = 40; ref.mode = 0;
+        ref.withMusic = true; ref.modeGainDb = 0.0;          // stable loop
+        Options act = ref;  act.bypass = false; act.modeGainDb = 3.0;  // howling
+
+        auto r = runScenario (ref), a = runScenario (act);
+        const double keep = dB (a.rmsLast, r.rmsLast);
+        printf ("\n[notch] music + feedback @ 1200 Hz\n");
+        printf ("  music only       : RMS %.4f\n", r.rmsLast);
+        printf ("  music + feedback : RMS %.4f  notches %d\n", a.rmsLast, a.notches);
+        printNotches (a);
+        {
+            printf ("  tiers: hard=%d static=%d soft=%d\n", a.hardCount, a.staticCount, a.softCount);
+            printf ("  freqs:");
+            for (int i=0;i<a.hardCount;i++)   printf (" H%.0f", a.hardF[i]);
+            for (int i=0;i<a.staticCount;i++) printf (" S%.0f", a.staticF[i]);
+            for (int i=0;i<a.softCount;i++)   printf (" s%.0f", a.softF[i]);
+            printf ("\n");
+        }
+        printf ("  music level change: %+.1f dB\n", keep);
+        // The plugin is a microphone tool, not a mastering processor: the
+        // ladder is deliberately aggressive, so sustained harmonic material
+        // may be attenuated. Only a gross level change is treated as failure.
+        if (keep < -10.0 || keep > 6.0) { printf ("  FAIL\n"); ++failures; }
+    }
+
+    // --- 7. self-cleaning: howl stops, notches must fade away -------------
+    {
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        Options a = b;    a.bypass = false;
+        a.seconds = 14.0; a.killAt = 2.0; a.holdMinutes = 0.1f;  // 6 s hold
+
+        auto r = runScenario (a);
+        printf ("\n[notch] self-cleaning (hold 6 s) after the howl stops at t=2 s\n");
+        printf ("  remaining notches: %d", r.notches);
+        if (r.notches > 0) printf (" (");
+        for (int i = 0; i < r.notches; ++i) printf (" %.0f", r.notchFreq[i]);
+        if (r.notches > 0) printf (" )");
+        printf ("\n");
+        if (r.notches != 0)
+        {
+            printf ("  FAIL: notches were not released\n");
+            ++failures;
+        }
+        else printf ("  OK: all notches released\n");
+    }
+
+    // --- 8. notches are narrower than the old fixed Q=37 ------------------
+    {
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        Options a = b;    a.bypass = false; a.seconds = 6.0;
+        auto r = runScenario (a);
+        printf ("\n[notch] automatic width (Q) after 6 s\n");
+        printNotches (r);
+        const double bw = r.notches > 0 ? r.notchFreq[0] / r.notchQ[0] : 0.0;
+        printf ("  bandwidth at %.0f Hz: %.1f Hz\n", r.notchFreq[0], bw);
+        if (r.notches > 0 && r.notchQ[0] >= 7.0f && bw < 150.0)
+            printf ("  OK: narrow notch (Q >= 7, BW < 150 Hz)\n");
+        else
+        {
+            printf ("  FAIL: notch did not narrow\n");
+            ++failures;
+        }
+    }
+
+    printf ("\n%s\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED");
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,46 @@
+{
+  "Name": "CleanFeed",
+  "Version": "3.6.0",
+  "Factory Info": {
+    "Vendor": "Shorokhov Audio",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": {
+      "Unicode": true,
+      "Classes Discardable": false,
+      "Component Non Discardable": false
+    }
+  },
+  "Classes": [
+    {
+      "CID": "CLE4FEED000000010000000000000001",
+      "Category": "Audio Module Class",
+      "Name": "CleanFeed",
+      "Vendor": "Shorokhov Audio",
+      "Version": "3.6.0",
+      "SDKVersion": "VST 3.8.0",
+      "Sub Categories": [
+        "Fx",
+        "Restoration"
+      ],
+      "Class Flags": 0,
+      "Cardinality": 2147483647,
+      "Snapshots": []
+    },
+    {
+      "CID": "CLE4FEED000000020000000000000001",
+      "Category": "Component Controller Class",
+      "Name": "CleanFeed",
+      "Vendor": "Shorokhov Audio",
+      "Version": "3.6.0",
+      "SDKVersion": "VST 3.8.0",
+      "Sub Categories": [
+        "Fx",
+        "Restoration"
+      ],
+      "Class Flags": 0,
+      "Cardinality": 2147483647,
+      "Snapshots": []
+    }
+  ]
+}

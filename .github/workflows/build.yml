@@ -1,0 +1,63 @@
+name: build
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macOS
+          - os: windows-latest
+            name: Windows
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout JUCE
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: 9.0.6
+          path: JUCE
+
+      - name: Configure
+        run: cmake -S . -B Build -DJUCE_PATH="${{ github.workspace }}/JUCE" -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3
+        run: cmake --build Build --config Release --target CleanFeed_VST3
+
+      - name: Build AU
+        if: runner.os == 'macOS'
+        run: cmake --build Build --config Release --target CleanFeed_AU
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd Build/CleanFeed_artefacts/Release
+          ditto -c -k --keepParent VST3/CleanFeed.vst3 CleanFeed-macOS-VST3.zip
+          ditto -c -k --keepParent AU/CleanFeed.component CleanFeed-macOS-AU.zip
+          ls -lh *.zip
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cd Build/CleanFeed_artefacts/Release
+          Compress-Archive -Path VST3/CleanFeed.vst3 -DestinationPath CleanFeed-Windows-VST3.zip
+          Get-ChildItem *.zip | Format-Table Name, Length
+
+      - name: Upload artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CleanFeed-${{ matrix.name }}
+          path: |
+            Build/CleanFeed_artefacts/Release/*.zip

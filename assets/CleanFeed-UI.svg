@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="500" viewBox="0 0 700 500">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#232120"/><stop offset="100%" stop-color="#151412"/></linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#211f1d"/><stop offset="100%" stop-color="#191816"/></linearGradient>
+    <radialGradient id="knob" cx="35%" cy="30%" r="80%"><stop offset="0%" stop-color="#efe7d5"/><stop offset="100%" stop-color="#b8ae98"/></radialGradient>
+    <linearGradient id="spec" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7fd99a" stop-opacity="0.16"/><stop offset="100%" stop-color="#7fd99a" stop-opacity="0.01"/></linearGradient>
+  </defs>
+
+  <rect width="700" height="500" fill="url(#body)"/>
+  <rect x="8" y="8" width="684" height="484" rx="10" fill="url(#panel)" stroke="#3a352e"/>
+
+  <g fill="#2c2823" stroke="#4e463c"><circle cx="20" cy="20" r="5"/><circle cx="680" cy="20" r="5"/><circle cx="20" cy="480" r="5"/><circle cx="680" cy="480" r="5"/></g>
+  <g stroke="#4e463c"><line x1="17" y1="20" x2="23" y2="20"/><line x1="677" y1="20" x2="683" y2="20"/><line x1="17" y1="480" x2="23" y2="480"/><line x1="677" y1="480" x2="683" y2="480"/></g>
+
+  <text x="16" y="44" font-family="Helvetica Neue, Arial" font-size="25" font-weight="bold" fill="#ddd3bc" letter-spacing="1">CLEANFEED</text>
+  <text x="16" y="60" font-family="Helvetica Neue, Arial" font-size="9" fill="#8f8674" letter-spacing="1.5">FEEDBACK SUPPRESSOR · ALPHA SERIES</text>
+  <rect x="16" y="78" width="668" height="2" fill="#0e0d0c"/>
+
+  <!-- mode column -->
+  <rect x="16" y="166" width="106" height="30" rx="4" fill="#2a2723" stroke="#4a443b"/>
+  <text x="69" y="185" font-family="Helvetica Neue, Arial" font-size="11" text-anchor="middle" fill="#ddd3bc">SENS</text>
+
+  <!-- knobs -->
+  <g font-family="Helvetica Neue, Arial" font-size="10" font-weight="bold" fill="#8f8674" text-anchor="middle" letter-spacing="1">
+    <text x="240" y="104">DEPTH</text><text x="423" y="104">HOLD</text><text x="606" y="104">OUTPUT</text>
+  </g>
+  <g>
+    <circle cx="240" cy="172" r="44" fill="#141311" stroke="#3a352e" stroke-width="1.5"/><circle cx="240" cy="172" r="34" fill="url(#knob)"/>
+    <rect x="237" y="146" width="6" height="22" rx="3" fill="#e0a33c" transform="rotate(-40 240 172)"/><circle cx="240" cy="172" r="3" fill="#6b6252"/>
+    <circle cx="423" cy="172" r="44" fill="#141311" stroke="#3a352e" stroke-width="1.5"/><circle cx="423" cy="172" r="34" fill="url(#knob)"/>
+    <rect x="420" y="146" width="6" height="22" rx="3" fill="#e0a33c" transform="rotate(20 423 172)"/><circle cx="423" cy="172" r="3" fill="#6b6252"/>
+    <circle cx="606" cy="172" r="44" fill="#141311" stroke="#3a352e" stroke-width="1.5"/><circle cx="606" cy="172" r="34" fill="url(#knob)"/>
+    <rect x="603" y="146" width="6" height="22" rx="3" fill="#e0a33c" transform="rotate(-6 606 172)"/><circle cx="606" cy="172" r="3" fill="#6b6252"/>
+  </g>
+  <g font-family="Helvetica Neue, Arial" font-size="12" text-anchor="middle">
+    <rect x="198" y="222" width="84" height="17" rx="3" fill="#151412" stroke="#4a443b"/><text x="240" y="234" fill="#ddd3bc">0.95</text>
+    <rect x="381" y="222" width="84" height="17" rx="3" fill="#151412" stroke="#4a443b"/><text x="423" y="234" fill="#ddd3bc">30 m</text>
+    <rect x="564" y="222" width="84" height="17" rx="3" fill="#151412" stroke="#4a443b"/><text x="606" y="234" fill="#ddd3bc">0.0 dB</text>
+  </g>
+
+  <!-- spectrum -->
+  <rect x="16" y="248" width="668" height="168" rx="5" fill="#0c0f0d" stroke="#3a352e"/>
+  <circle cx="32" cy="264" r="7" fill="#7fd99a" opacity="0.25"/><circle cx="32" cy="264" r="4" fill="#7fd99a"/>
+  <text x="44" y="268" font-family="Helvetica Neue, Arial" font-size="11" font-weight="bold" fill="#ddd3bc">ACTIVE</text>
+  <text x="672" y="268" font-family="Helvetica Neue, Arial" font-size="10" fill="#8f8674" text-anchor="end">5 HARD   2 STATIC   0 SOFT</text>
+  <rect x="54" y="276" width="620" height="118" fill="#080a09"/>
+  <rect x="54" y="276" width="98" height="118" fill="#ff5544" opacity="0.08"/>
+  <line x1="152" y1="276" x2="152" y2="394" stroke="#ff5544" opacity="0.45"/>
+  <text x="58" y="285" font-family="Helvetica Neue, Arial" font-size="8" fill="#ff5544" opacity="0.7">HP</text>
+  <g stroke="#1c2a20">
+    <line x1="54" y1="276" x2="674" y2="276"/><line x1="54" y1="305" x2="674" y2="305"/><line x1="54" y1="335" x2="674" y2="335"/>
+    <line x1="54" y1="364" x2="674" y2="364"/><line x1="54" y1="394" x2="674" y2="394"/>
+  </g>
+  <g font-family="Helvetica Neue, Arial" font-size="8" fill="#5d6b5f" text-anchor="end">
+    <text x="50" y="279">0</text><text x="50" y="308">-20</text><text x="50" y="338">-40</text><text x="50" y="367">-60</text><text x="50" y="397">-80</text>
+  </g>
+  <g stroke="#1c2a20">
+    <line x1="99" y1="276" x2="99" y2="394"/><line x1="152" y1="276" x2="152" y2="394"/><line x1="232" y1="276" x2="232" y2="394"/>
+    <line x1="312" y1="276" x2="312" y2="394"/><line x1="392" y1="276" x2="392" y2="394"/><line x1="472" y1="276" x2="472" y2="394"/>
+    <line x1="578" y1="276" x2="578" y2="394"/><line x1="658" y1="276" x2="658" y2="394"/>
+  </g>
+  <g font-family="Helvetica Neue, Arial" font-size="8" fill="#5d6b5f" text-anchor="middle">
+    <text x="99" y="404">50</text><text x="152" y="404">100</text><text x="232" y="404">250</text><text x="312" y="404">500</text>
+    <text x="392" y="404">1k</text><text x="472" y="404">2k</text><text x="578" y="404">5k</text><text x="658" y="404">10k</text>
+  </g>
+  <path d="M54 390 L90 388 L120 383 L160 378 L200 372 L240 356 L280 344 L320 332 L360 336
+           L400 352 L440 360 L480 368 L520 376 L560 382 L600 386 L640 389 L674 391"
+        fill="url(#spec)" stroke="#7fd99a" stroke-width="1.2"/>
+  <line x1="232" y1="276" x2="232" y2="394" stroke="#d9534f" stroke-width="1.2"/>
+  <line x1="312" y1="276" x2="312" y2="394" stroke="#d9534f" stroke-width="1.2"/>
+  <line x1="472" y1="276" x2="472" y2="394" stroke="#d9534f" stroke-width="1.2"/>
+  <line x1="578" y1="276" x2="578" y2="394" stroke="#e0a33c" stroke-width="1.2"/>
+  <rect x="54" y="397" width="620" height="3" fill="#1c1a17"/><rect x="54" y="397" width="290" height="3" fill="#7fd99a"/>
+
+  <!-- toggles row -->
+  <g font-family="Helvetica Neue, Arial" font-size="11" fill="#ddd3bc">
+    <circle cx="28" cy="428" r="6" fill="#141311" stroke="#3a352e"/><circle cx="28" cy="428" r="3" fill="#3a352e"/><text x="42" y="432">50 Hz hum</text>
+    <circle cx="170" cy="428" r="6" fill="#141311" stroke="#3a352e"/><circle cx="170" cy="428" r="3" fill="#e0a33c"/><text x="184" y="432">HP 100 Hz</text>
+  </g>
+  <g font-family="Helvetica Neue, Arial" font-size="11" text-anchor="middle">
+    <rect x="16" y="458" width="118" height="26" rx="4" fill="#2a2723" stroke="#4a443b"/><text x="75" y="475" fill="#ddd3bc">Clear hard</text>
+    <rect x="142" y="458" width="118" height="26" rx="4" fill="#2a2723" stroke="#4a443b"/><text x="201" y="475" fill="#ddd3bc">Clear static</text>
+    <rect x="270" y="458" width="140" height="26" rx="4" fill="#2a2723" stroke="#4a443b"/><text x="340" y="475" fill="#ddd3bc">Lock notches</text>
+    <rect x="564" y="458" width="98" height="26" rx="4" fill="#2a2723" stroke="#4a443b"/><text x="613" y="475" fill="#ddd3bc">BYPASS</text>
+  </g>
+
+  <!-- bottom row -->
+  <g font-family="Helvetica Neue, Arial" font-size="11" text-anchor="middle">
+    <rect x="16" y="458" width="118" height="26" rx="4" fill="#2a2723" stroke="#4a443b"/><text x="75" y="475" fill="#ddd3bc">Clear hard</text>
+    <rect x="142" y="458" width="118" height="26" rx="4" fill="#2a2723" stroke="#4a443b"/><text x="201" y="475" fill="#ddd3bc">Clear static</text>
+
+  </g>
+
+  <text x="684" y="486" font-family="Helvetica Neue, Arial" font-size="9" fill="#6b6252" text-anchor="end">v3.5.0</text>
+</svg>

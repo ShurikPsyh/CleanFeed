@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
+  <defs>
+    <linearGradient id="g" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1a3355"/>
+      <stop offset="100%" stop-color="#0a1520"/>
+    </linearGradient>
+  </defs>
+  <rect width="80" height="80" rx="8" fill="url(#g)"/>
+  <!-- CleanFeed logo: wave with cancellation -->
+  <circle cx="40" cy="35" r="12" fill="none" stroke="#44cc66" stroke-width="2.5"/>
+  <circle cx="40" cy="35" r="18" fill="none" stroke="#44cc66" stroke-width="1" opacity="0.4"/>
+  <line x1="28" y1="35" x2="52" y2="35" stroke="#ff6644" stroke-width="2" opacity="0.7"/>
+  <!-- Sine wave -->
+  <path d="M 22 60 Q 28 54 36 58" fill="none" stroke="#44cc66" stroke-width="1.2"/>
+  <path d="M 44 58 Q 50 52 58 56" fill="none" stroke="#44cc66" stroke-width="1.2"/>
+  <!-- Text -->
+  <text x="28" y="72" font-family="sans-serif" font-size="7" font-weight="bold" fill="#ccc">CF</text>
+</svg>
