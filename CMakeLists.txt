@@ -8,7 +8,9 @@ project(CleanFeed VERSION 3.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "macOS deployment target")
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "macOS deployment target")
+endif()
 
 # ---------------------------------------------------------------------------
 # JUCE integration
@@ -18,9 +20,16 @@ if(NOT JUCE_PATH)
                         "  cmake -B Build -DJUCE_PATH=/path/to/juce")
 endif()
 
+# Windows passes native back-slash paths; normalise before any EXISTS/include.
+file(TO_CMAKE_PATH "${JUCE_PATH}" JUCE_PATH)
+if(NOT EXISTS "${JUCE_PATH}/modules/juce_core/juce_core.h")
+    message(FATAL_ERROR "JUCE not found at '${JUCE_PATH}'. "
+                        "Expected modules/juce_core/juce_core.h there.")
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${JUCE_PATH}/cmake")
 if(EXISTS "${JUCE_PATH}/cmake/JUCEUtils.cmake")
-    include(JUCEUtils)
+    include("${JUCE_PATH}/cmake/JUCEUtils.cmake")
 else()
     add_subdirectory("${JUCE_PATH}" "${CMAKE_BINARY_DIR}/JUCE")
 endif()
