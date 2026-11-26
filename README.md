@@ -1,5 +1,7 @@
 # CleanFeed — Zero-Latency Feedback Suppressor (VST3 + AU)
 
+![build](https://github.com/ShurikPsyh/CleanFeed/actions/workflows/build.yml/badge.svg)
+
 Removes acoustic feedback (“howling”) from a live microphone in real time.
 Zero latency, three processing modes, self-maintaining notch bank.
 
@@ -184,6 +186,19 @@ room → mic) and checks every scenario:
 | Howl stops, 3 s silence, Hold 5 min | notch **kept** (no re-ignition) |
 
 ---
+
+## Download
+
+Pre-built binaries are produced by the CI workflow on every push:
+
+**[→ Latest build artifacts](https://github.com/ShurikPsyh/CleanFeed/actions/workflows/build.yml)**
+
+| Artifact | Contents |
+|---|---|
+| `CleanFeed-macOS` | `CleanFeed.vst3` + `CleanFeed.component` (universal) |
+| `CleanFeed-Windows` | `CleanFeed.vst3` (x86_64) |
+
+Open the newest green run → **Artifacts** → download the ZIP.
 
 ## Platform support
 
