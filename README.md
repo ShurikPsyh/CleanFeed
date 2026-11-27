@@ -2,7 +2,7 @@
 
 ![build](https://github.com/ShurikPsyh/CleanFeed/actions/workflows/build.yml/badge.svg)
 
-Removes acoustic feedback (“howling”) from a live microphone in real time.
+Removes acoustic feedback from a live microphone in real time.
 Zero latency, three processing modes, self-maintaining notch bank.
 
 ---
