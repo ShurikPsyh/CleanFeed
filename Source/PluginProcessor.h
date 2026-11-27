@@ -58,15 +58,24 @@ public:
     void requestClearHard()    noexcept { clearHardRequest_.store (true); }
     void requestClearStatic()  noexcept { clearStaticRequest_.store (true); }
 
+    int  getNotchList (dsp::FeedbackSuppressor::NotchInfo* out, int max) const
+    { return engine.copyNotchList (out, max); }
+    void setNotchFreq   (int id, float f) { engine.setNotchFreq (id, f); }
+    void setNotchLocked (int id, bool l)  { engine.setNotchLocked (id, l); }
+    void lockAllNotches (bool l)          { engine.setLocked (l); }
+
     float getActivity()      const noexcept { return activity_.load(); }
     float getInputLevel()    const noexcept { return inputLevel_.load(); }
     int   getActiveNotches() const noexcept { return notches_.load(); }
     int   getSoftNotches()   const noexcept { return softNotches_.load(); }
     float getAutoGainDb()    const noexcept { return engine.getAutoGainDb(); }
 
-    static constexpr const char* ID_SOFT_SENS   = "softsens";
-    static constexpr const char* ID_HARD_SENS   = "hardsens";
-    static constexpr const char* ID_STATIC_SENS = "staticsens";
+    static constexpr const char* ID_SOFT_THR   = "softthr";
+    static constexpr const char* ID_HARD_THR   = "hardthr";
+    static constexpr const char* ID_STATIC_THR = "staticthr";
+    static constexpr const char* ID_BB_THR      = "bbthr";
+    static constexpr const char* ID_BB_ATTACK   = "bbattack";
+    static constexpr const char* ID_BB_RELEASE  = "bbrelease";
     static constexpr const char* ID_DEPTH       = "depth";
     static constexpr const char* ID_HOLD        = "hold";
     static constexpr const char* ID_OUTPUT      = "output";
@@ -91,6 +100,7 @@ private:
     std::atomic<bool>  clearRequest_ { false };
     std::atomic<bool>  clearHardRequest_ { false };
     std::atomic<bool>  clearStaticRequest_ { false };
+    bool lastLockState_ = false;
     std::array<std::atomic<float>, kSpecBins> spectrum_ {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CleanFeedProcessor)

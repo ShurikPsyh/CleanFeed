@@ -29,17 +29,18 @@ Measured on the built plugin with a 1 kHz howl and three music tones:
 
 | Control | Purpose |
 |---|---|
-| **Sensitivity** | Detection threshold, now 2…16 dB of prominence (default ≈7 dB). Low = only strong howls, high = earlier and more aggressive. |
-| **Depth** | Notch depth −10…−60 dB (also scales the broadband amount). |
+| **Sensitivity (dB)** | Per-tier prominence threshold, in dB: **SOFT 2…24**, **HARD 0…16**, **STATIC 0…16**. Larger dB = less sensitive. The 95–500 Hz band needs 25 % more, the 2–18 kHz band 30 % less. |
+| **Depth (%)** | 0 % = notches cut nothing, 100 % = full depth. Applies to every notch type. |
 | **Hold** | How long a notch is kept after its peak disappears — **5 min … 10 h**, logarithmic, editable by typing (default 30 min). |
 | **Output** | Manual trim, ±12 dB, to correct the overall level. |
 | **50 Hz** | Dedicated notch at 50 Hz (mains hum), Q 20. |
-| **HP 100 Hz** | 2nd-order high-pass, applied **before** the notch chain. |
-| **Lock notches** | Freezes every hard and static notch — soft keeps working. |
+| **HP 100 Hz** | 4th-order high-pass (24 dB/oct), applied **before** the notch chain. Disables the 50 Hz notch while on. |
+| **Lock notches** | Freezes every notch currently in the bank; free slots keep working. Individual locks in the notch list can be released one by one. |
 | **Clear hard / Clear static** | Separate resets; soft notches are never cleared. |
 | **Mode** | Notch / Broadband / Hybrid. |
 | **Bypass** | Disables processing (analysis keeps running). |
-| **Clear notches** | Manual reset — normally not needed, the bank cleans itself. |
+| **NOTCHES** | Opens the live notch list (hard → static → soft): frequency can be typed or dragged, each row has its own lock. |
+| **BROADBAND** | Shows the limiter controls: threshold (−24…0 dB), attack (0…100 ms), release (40…1000 ms), with a transfer curve. |
 
 There is **no width knob**: the notch width is automatic (see below).
 

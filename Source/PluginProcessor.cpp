@@ -17,20 +17,32 @@ CleanFeedProcessor::createParameterLayout()
     AudioProcessorValueTreeState::ParameterLayout layout;
 
     layout.add (std::make_unique<AudioParameterFloat> (
-        ID_SOFT_SENS, "Soft sens",
-        NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.35f));
+        ID_SOFT_THR, "Soft threshold",
+        NormalisableRange<float> (2.0f, 24.0f, 0.1f), 14.4f));
 
     layout.add (std::make_unique<AudioParameterFloat> (
-        ID_HARD_SENS, "Hard sens",
-        NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.75f));
+        ID_HARD_THR, "Hard threshold",
+        NormalisableRange<float> (0.0f, 16.0f, 0.1f), 6.3f));
 
     layout.add (std::make_unique<AudioParameterFloat> (
-        ID_STATIC_SENS, "Static sens",
-        NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.80f));
+        ID_STATIC_THR, "Static threshold",
+        NormalisableRange<float> (0.0f, 16.0f, 0.1f), 5.6f));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ID_BB_THR, "Limiter threshold",
+        NormalisableRange<float> (-24.0f, 0.0f, 0.1f), -12.0f));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ID_BB_ATTACK, "Limiter attack",
+        NormalisableRange<float> (0.0f, 100.0f, 0.5f), 10.0f));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ID_BB_RELEASE, "Limiter release",
+        NormalisableRange<float> (40.0f, 1000.0f, 1.0f), 200.0f));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_DEPTH, "Depth",
-        NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.90f));
+        NormalisableRange<float> (0.0f, 100.0f, 0.5f), 90.0f));
 
     // Hold is stored normalised (0..1) and mapped logarithmically to
     // 1…30 minutes, so host automation stays linear in the knob.
@@ -92,14 +104,18 @@ void CleanFeedProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (clearHardRequest_.exchange (false))   engine.clearHard();
     if (clearStaticRequest_.exchange (false)) engine.clearStatic();
 
-    engine.setSensitivitySoft   (apvts.getRawParameterValue (ID_SOFT_SENS)->load());
-    engine.setSensitivityHard   (apvts.getRawParameterValue (ID_HARD_SENS)->load());
-    engine.setSensitivityStatic (apvts.getRawParameterValue (ID_STATIC_SENS)->load());
-    engine.setDepth       (apvts.getRawParameterValue (ID_DEPTH)->load());
+    engine.setSoftThresholdDb   (apvts.getRawParameterValue (ID_SOFT_THR)->load());
+    engine.setHardThresholdDb   (apvts.getRawParameterValue (ID_HARD_THR)->load());
+    engine.setStaticThresholdDb (apvts.getRawParameterValue (ID_STATIC_THR)->load());
+    engine.setBroadbandThrDb    (apvts.getRawParameterValue (ID_BB_THR)->load());
+    engine.setBroadbandAttack   (apvts.getRawParameterValue (ID_BB_ATTACK)->load());
+    engine.setBroadbandRelease  (apvts.getRawParameterValue (ID_BB_RELEASE)->load());
+    engine.setDepth       (apvts.getRawParameterValue (ID_DEPTH)->load() * 0.01f);
     engine.setHoldMinutes (5.0f * std::pow (120.0f, apvts.getRawParameterValue (ID_HOLD)->load()));
     engine.setOutputTrimDb (apvts.getRawParameterValue (ID_OUTPUT)->load());
     engine.setHum50       (apvts.getRawParameterValue (ID_HUM50)->load() > 0.5f);
-    engine.setLocked      (apvts.getRawParameterValue (ID_LOCK)->load() > 0.5f);
+    const bool lockNow = apvts.getRawParameterValue (ID_LOCK)->load() > 0.5f;
+    if (lockNow != lastLockState_) { engine.setLocked (lockNow); lastLockState_ = lockNow; }
     engine.setHighPass    (apvts.getRawParameterValue (ID_HP)->load() > 0.5f);
     engine.setMode        ((int) apvts.getRawParameterValue (ID_MODE)->load());
     engine.setBypass      (apvts.getRawParameterValue (ID_BYPASS)->load() > 0.5f);

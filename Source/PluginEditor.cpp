@@ -10,18 +10,186 @@ namespace
     constexpr juce::uint32 kRed    = 0xffd9534f;
     constexpr juce::uint32 kBlue   = 0xff6fa8dc;
 
-    constexpr int kMargin = 20;
+    constexpr int kMargin = 16;
     constexpr float kFMin = 40.0f;
     constexpr float kFMax = 16000.0f;
 
     float logPos (float f) { return std::log (f / kFMin) / std::log (kFMax / kFMin); }
+
+    juce::Colour typeColour (int type)
+    {
+        return type == 0 ? juce::Colour (kRed)
+             : type == 1 ? juce::Colour (kAmber)
+                         : juce::Colour (kBlue);
+    }
+    const char* typeName (int type)
+    {
+        return type == 0 ? "HARD" : type == 1 ? "STAT" : "SOFT";
+    }
 }
 
+// ===========================================================================
+// One row of the notch list
+// ===========================================================================
+class NotchRow : public juce::Component
+{
+public:
+    NotchRow()
+    {
+        addAndMakeVisible (freq);
+        addAndMakeVisible (lock);
+
+        freq.setSliderStyle (juce::Slider::LinearHorizontal);
+        freq.setTextBoxStyle (juce::Slider::TextBoxRight, false, 66, 18);
+        freq.setRange (100.0, 20000.0, 1.0);
+        freq.setSkewFactorFromMidPoint (1200.0);
+        freq.setColour (juce::Slider::textBoxTextColourId, juce::Colour (kCream));
+        freq.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff151412));
+        freq.setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xff4a443b));
+        freq.onValueChange = [this]
+        {
+            if (! updating && onFreq) onFreq (id, (float) freq.getValue());
+        };
+
+        lock.setButtonText ("L");
+        lock.setClickingTogglesState (true);
+        lock.setColour (juce::TextButton::textColourOnId, juce::Colour (kAmber));
+        lock.setTooltip ("Lock this notch");
+        lock.onClick = [this]
+        {
+            if (! updating && onLock) onLock (id, lock.getToggleState());
+        };
+    }
+
+    std::function<void (int, float)> onFreq;
+    std::function<void (int, bool)>  onLock;
+
+    void refresh (const dsp::FeedbackSuppressor::NotchInfo& n)
+    {
+        updating = true;
+        id   = n.id;
+        type = n.type;
+        if (std::abs (freq.getValue() - (double) n.freq) > 0.5)
+            freq.setValue (n.freq, juce::dontSendNotification);
+        lock.setToggleState (n.locked, juce::dontSendNotification);
+        updating = false;
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto chip = getLocalBounds().removeFromLeft (50).reduced (2, 5).toFloat();
+        g.setColour (typeColour (type).withAlpha (0.18f));
+        g.fillRoundedRectangle (chip, 3.0f);
+        g.setColour (typeColour (type));
+        g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+        g.drawText (typeName (type), chip, juce::Justification::centred);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        r.removeFromLeft (52);
+        lock.setBounds (r.removeFromRight (30).reduced (1, 3));
+        freq.setBounds (r.reduced (0, 1));
+    }
+
+private:
+    juce::Slider freq;
+    juce::TextButton lock;
+    int  id = 0, type = 0;
+    bool updating = false;
+};
+
+// ===========================================================================
+// Scrollable notch list
+// ===========================================================================
+class NotchListPanel : public juce::Component
+{
+public:
+    static constexpr int kRows = 32;
+
+    explicit NotchListPanel (CleanFeedProcessor& p)
+        : proc (p)
+    {
+        viewport.setViewedComponent (&content, false);
+        addAndMakeVisible (viewport);
+        viewport.setScrollBarsShown (true, false);
+        viewport.setColour (juce::ScrollBar::thumbColourId, juce::Colour (kAmber).withAlpha (0.4f));
+
+        for (int i = 0; i < kRows; ++i)
+        {
+            rows[i] = std::make_unique<NotchRow>();
+            rows[i]->onFreq = [this] (int id, float f) { proc.setNotchFreq (id, f); };
+            rows[i]->onLock = [this] (int id, bool l) { proc.setNotchLocked (id, l); };
+            content.addChildComponent (*rows[i]);
+        }
+    }
+
+    void refresh()
+    {
+        dsp::FeedbackSuppressor::NotchInfo n[kRows];
+        const int count = proc.getNotchList (n, kRows);
+
+        for (int i = 0; i < kRows; ++i)
+        {
+            const bool vis = (i < count);
+            rows[i]->setVisible (vis);
+            if (vis) rows[i]->refresh (n[i]);
+        }
+        content.setSize (juce::jmax (10, viewport.getWidth() - 12), count * 30);
+        repaint();
+    }
+
+    void resized() override
+    {
+        viewport.setBounds (getLocalBounds().withTrimmedTop (28));
+        content.setSize (juce::jmax (10, viewport.getWidth() - 12), content.getHeight());
+        layoutRows();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (juce::Colour (0xff0e0d0c));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
+        g.setColour (juce::Colour (0xff3a352e));
+        g.drawRoundedRectangle (getLocalBounds().toFloat(), 5.0f, 1.0f);
+
+        g.setColour (juce::Colour (kCream));
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.drawText ("NOTCH LIST", getLocalBounds().removeFromTop (26).reduced (10, 0),
+                    juce::Justification::centredLeft);
+        g.setColour (juce::Colour (kDim));
+        g.setFont (juce::FontOptions (9.0f));
+        g.drawText ("Hz · lock", getLocalBounds().removeFromTop (26).reduced (10, 0),
+                    juce::Justification::centredRight);
+    }
+
+private:
+    void layoutRows()
+    {
+        int y = 0;
+        for (int i = 0; i < kRows; ++i)
+        {
+            rows[i]->setBounds (0, y, content.getWidth(), 30);
+            y += 30;
+        }
+    }
+
+    CleanFeedProcessor& proc;
+    juce::Component content;
+    juce::Viewport viewport;
+    std::unique_ptr<NotchRow> rows[kRows];
+};
+
+// ===========================================================================
+// Editor
+// ===========================================================================
 CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     : AudioProcessorEditor (&p), proc (p), apvts (p.getAPVTS())
 {
     setLookAndFeel (&lnf);
-    setSize (700, 560);
+    setSize (700, 520);
 
     title.setText ("CLEANFEED", juce::dontSendNotification);
     title.setFont (juce::FontOptions (26.0f, juce::Font::bold));
@@ -33,14 +201,10 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     subtitle.setColour (juce::Label::textColourId, juce::Colour (kDim));
     addAndMakeVisible (subtitle);
 
-    configureSens (softSens);
-    configureSens (hardSens);
-    configureSens (staticSens);
-
-    configureKnob (depth,  "DEPTH",  0.0, 1.0, 0.5);
-    configureKnob (hold,   "HOLD",   0.0, 1.0, 0.3742);
-    configureKnob (output, "OUTPUT", -12.0, 12.0, 0.0);
-    output.setTextValueSuffix (" dB");
+    configureKnob (depth,  "DEPTH",  0.0, 100.0, 50.0, " %");
+    configureKnob (hold,   "HOLD",   0.0, 1.0, 0.3742, "");
+    configureKnob (output, "OUTPUT", -12.0, 12.0, 0.0, " dB");
+    depth.setNumDecimalPlacesToDisplay (0);
 
     hold.textFromValueFunction = [] (double v)
     {
@@ -55,57 +219,92 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
         m = juce::jlimit (5.0, 600.0, m);
         return std::log (m / 5.0) / std::log (120.0);
     };
-    hold.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 92, 18);
+
+    configureFader (softThr);
+    configureFader (hardThr);
+    configureFader (staticThr);
+    softThr.setRange (2.0, 24.0, 0.1);
+    hardThr.setRange (0.0, 16.0, 0.1);
+    staticThr.setRange (0.0, 16.0, 0.1);
+    for (auto* s : { &softThr, &hardThr, &staticThr }) s->setTextValueSuffix (" dB");
+
+    configureKnob (bbThr, "THRESH", -24.0, 0.0, -12.0, " dB");
+    configureKnob (bbAtk, "ATTACK", 0.0, 100.0, 10.0, " ms");
+    configureKnob (bbRel, "RELEASE", 40.0, 1000.0, 200.0, " ms");
+    bbAtk.setNumDecimalPlacesToDisplay (0);
+    bbRel.setNumDecimalPlacesToDisplay (0);
 
     for (auto* k : { &depth, &hold, &output })
         addAndMakeVisible (*k);
-    for (auto* k : { &softSens, &hardSens, &staticSens })
+    for (auto* k : { &softThr, &hardThr, &staticThr })
     {
         addChildComponent (*k);
-        k->setVisible (showAdvanced_);
+        k->setVisible (false);
+    }
+    for (auto* k : { &bbThr, &bbAtk, &bbRel })
+    {
+        addChildComponent (*k);
+        k->setVisible (false);
     }
 
-    aSoft   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
-                  (apvts, CleanFeedProcessor::ID_SOFT_SENS, softSens);
-    aHard   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
-                  (apvts, CleanFeedProcessor::ID_HARD_SENS, hardSens);
+    aDepth = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_DEPTH, depth);
+    aHold  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_HOLD, hold);
+    aOut   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_OUTPUT, output);
+    aSoft  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_SOFT_THR, softThr);
+    aHard  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_HARD_THR, hardThr);
     aStatic = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
-                  (apvts, CleanFeedProcessor::ID_STATIC_SENS, staticSens);
-    aDepth  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
-                  (apvts, CleanFeedProcessor::ID_DEPTH, depth);
-    aHold   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
-                  (apvts, CleanFeedProcessor::ID_HOLD, hold);
-    aOut    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
-                  (apvts, CleanFeedProcessor::ID_OUTPUT, output);
+                 (apvts, CleanFeedProcessor::ID_STATIC_THR, staticThr);
+    aBbThr = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_BB_THR, bbThr);
+    aBbAtk = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_BB_ATTACK, bbAtk);
+    aBbRel = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_BB_RELEASE, bbRel);
 
-    for (auto* t : { &humButton, &hpButton })
-        addAndMakeVisible (*t);
-
-    for (auto* b : { &lockButton, &bypassButton })
+    for (auto* b : { &sensBtn, &bbBtn, &listBtn })
     {
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
     }
+    sensBtn.setTooltip ("Soft / hard / static sensitivity");
+    bbBtn.setTooltip ("Broadband limiter");
+    listBtn.setTooltip ("Show the notch list");
+
+    sensBtn.onClick = [this] { sensOpen_ = sensBtn.getToggleState(); updateWindow(); };
+    bbBtn.onClick   = [this] { bbOpen_   = bbBtn.getToggleState();   updateWindow(); };
+    listBtn.onClick = [this] { listOpen_ = listBtn.getToggleState(); updateWindow(); };
+
+    for (auto* t : { &humButton, &hpButton })
+        addAndMakeVisible (*t);
+
+    lockButton.setClickingTogglesState (true);
+    bypassButton.setClickingTogglesState (true);
+    addAndMakeVisible (lockButton);
+    addAndMakeVisible (bypassButton);
 
     aHum    = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
                   (apvts, CleanFeedProcessor::ID_HUM50, humButton);
-    aBypass = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
-                  (apvts, CleanFeedProcessor::ID_BYPASS, bypassButton);
-    aLock   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
-                  (apvts, CleanFeedProcessor::ID_LOCK, lockButton);
     aHp     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
                   (apvts, CleanFeedProcessor::ID_HP, hpButton);
-
-    advButton.setClickingTogglesState (true);
-    advButton.onClick = [this] { toggleAdvanced(); };
-    addAndMakeVisible (advButton);
+    aLock   = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
+                  (apvts, CleanFeedProcessor::ID_LOCK, lockButton);
+    aBypass = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
+                  (apvts, CleanFeedProcessor::ID_BYPASS, bypassButton);
 
     clearHardButton.onClick   = [this] { proc.requestClearHard(); };
     clearStaticButton.onClick = [this] { proc.requestClearStatic(); };
     addAndMakeVisible (clearHardButton);
     addAndMakeVisible (clearStaticButton);
 
-    startTimerHz (20);
+    listPanel_ = std::make_unique<NotchListPanel> (proc);
+    addChildComponent (*listPanel_);
+
+    startTimerHz (12);
 }
 
 CleanFeedEditor::~CleanFeedEditor()
@@ -115,124 +314,172 @@ CleanFeedEditor::~CleanFeedEditor()
 }
 
 void CleanFeedEditor::configureKnob (juce::Slider& s, const juce::String& name,
-                                     double minV, double maxV, double midV)
+                                     double minV, double maxV, double midV,
+                                     const juce::String& suffix)
 {
     s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 86, 18);
+    s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 88, 18);
+    s.setTextBoxIsEditable (true);
     s.setName (name);
     s.setRange (minV, maxV, 0.01);
-    if (midV > minV && midV < maxV)
-        s.setSkewFactorFromMidPoint (midV);
+    s.setNumDecimalPlacesToDisplay (2);
+    if (suffix.isNotEmpty()) s.setTextValueSuffix (suffix);
+    if (midV > minV && midV < maxV) s.setSkewFactorFromMidPoint (midV);
+    s.setDoubleClickReturnValue (true, midV);
 }
 
-void CleanFeedEditor::configureSens (juce::Slider& s)
+void CleanFeedEditor::configureFader (juce::Slider& s)
 {
     s.setSliderStyle (juce::Slider::LinearHorizontal);
-    s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 18);
+    s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 58, 18);
+    s.setTextBoxIsEditable (true);
     s.setRange (0.0, 1.0, 0.01);
 }
 
-void CleanFeedEditor::toggleAdvanced()
+void CleanFeedEditor::updateWindow()
 {
-    showAdvanced_ = advButton.getToggleState();
-    for (auto* sl : { &softSens, &hardSens, &staticSens })
-        sl->setVisible (showAdvanced_);
-    setSize (700, showAdvanced_ ? 534 : 500);
+    const int w = listOpen_ ? 1000 : 700;
+    int h = 520;
+    if (sensOpen_) h += 34;
+    if (bbOpen_)   h += 116;
+
+    softThr.setVisible (sensOpen_);
+    hardThr.setVisible (sensOpen_);
+    staticThr.setVisible (sensOpen_);
+    bbThr.setVisible (bbOpen_);
+    bbAtk.setVisible (bbOpen_);
+    bbRel.setVisible (bbOpen_);
+    listPanel_->setVisible (listOpen_);
+
+    setSize (w, h);
     resized();
 }
 
 void CleanFeedEditor::resized()
 {
-    auto area = getLocalBounds().reduced (16);
+    auto area = getLocalBounds().reduced (kMargin);
 
-    auto header = area.removeFromTop (54);
-    title.setBounds (header.removeFromTop (32));
-    subtitle.setBounds (header);
-
-    area.removeFromTop (8);          // accent line at y = 78
-    area.removeFromTop (8);
-
-    // ---- main row: SENS on the left, three knobs on the right ------------
-    auto main = area.removeFromTop (150);
-
-    auto leftCol = main.removeFromLeft (106);
-    advButton.setBounds (leftCol.withSizeKeepingCentre (106, 30));
-
-    main.removeFromLeft (14);
-    const int w = main.getWidth() / 3;
-    depth.setBounds  (main.removeFromLeft (w).reduced (6, 0));
-    hold.setBounds   (main.removeFromLeft (w).reduced (6, 0));
-    output.setBounds (main.reduced (6, 0));
-
-    // ---- hidden sensitivity faders (shown by SENS) -----------------------
-    if (showAdvanced_)
+    if (listOpen_)
     {
-        area.removeFromTop (6);
-        auto sens = area.removeFromTop (26);
-        const int sw = sens.getWidth() / 3;
-        auto place = [&] (juce::Slider& sl)
-        {
-            auto cell = sens.removeFromLeft (sw);
-            cell.removeFromLeft (52);
-            sl.setBounds (cell.reduced (0, 1));
-        };
-        place (softSens); place (hardSens); place (staticSens);
+        auto side = area.removeFromRight (290);
+        area.removeFromRight (10);
+        listPanel_->setBounds (side);
+        listPanel_->resized();
     }
 
-    // ---- spectrum (tall) --------------------------------------------------
+    auto header = area.removeFromTop (50);
+    title.setBounds (header.removeFromTop (30));
+    subtitle.setBounds (header);
+
     area.removeFromTop (8);
-    const int bottomBlock = 26 + 8 + 28;      // lamps + gap + buttons
-    spectrumArea = area.removeFromTop (area.getHeight() - bottomBlock - 8);
+    area.removeFromTop (8);
+
+    // ---- main row: buttons on the left, three knobs on the right --------
+    auto main = area.removeFromTop (140);
+    auto left = main.removeFromLeft (110);
+    sensBtn.setBounds (left.removeFromTop (26).reduced (0, 1));
+    left.removeFromTop (4);
+    bbBtn.setBounds   (left.removeFromTop (26).reduced (0, 1));
+    left.removeFromTop (4);
+    listBtn.setBounds (left.removeFromTop (26).reduced (0, 1));
+
+    main.removeFromLeft (10);
+    const int w = main.getWidth() / 3;
+    depth.setBounds  (main.removeFromLeft (w).reduced (4, 0));
+    hold.setBounds   (main.removeFromLeft (w).reduced (4, 0));
+    output.setBounds (main.reduced (4, 0));
+
+    // ---- sensitivity panel -----------------------------------------------
+    if (sensOpen_)
+    {
+        area.removeFromTop (4);
+        auto row = area.removeFromTop (30);
+        const int sw = row.getWidth() / 3;
+        auto place = [&] (juce::Slider& s, const char*)
+        {
+            auto cell = row.removeFromLeft (sw);
+            cell.removeFromLeft (46);            // label gutter
+            s.setBounds (cell.reduced (2, 2));
+        };
+        place (softThr, "");
+        place (hardThr, "");
+        place (staticThr, "");
+    }
+
+    // ---- broadband limiter panel ----------------------------------------
+    if (bbOpen_)
+    {
+        area.removeFromTop (4);
+        auto panel = area.removeFromTop (112);
+        auto knobs = panel.removeFromLeft (panel.getWidth() - 210);
+        knobs.removeFromTop (13);                 // caption strip
+        const int kw = knobs.getWidth() / 3;
+        bbThr.setBounds (knobs.removeFromLeft (kw).reduced (2, 0));
+        bbAtk.setBounds (knobs.removeFromLeft (kw).reduced (2, 0));
+        bbRel.setBounds (knobs.reduced (2, 0));
+        bbGraphArea = panel.reduced (4);
+    }
+
+    // ---- spectrum ---------------------------------------------------------
+    area.removeFromTop (8);
+    const int bottomBlock = 26 + 8 + 28;
+    spectrumArea = area.removeFromTop (juce::jmax (80, area.getHeight() - bottomBlock - 8));
 
     area.removeFromTop (8);
 
-    // ---- lamps under the spectrum ---------------------------------------
     auto lamps = area.removeFromTop (26);
     humButton.setBounds (lamps.removeFromLeft (124).reduced (0, 2));
     hpButton.setBounds  (lamps.removeFromLeft (116).reduced (0, 2));
 
     area.removeFromTop (8);
 
-    // ---- resets + lock, bypass on the far right --------------------------
     auto row = area.removeFromTop (28);
-    clearHardButton.setBounds   (row.removeFromLeft (118).reduced (0, 2));
+    clearHardButton.setBounds   (row.removeFromLeft (112).reduced (0, 2));
+    row.removeFromLeft (6);
+    clearStaticButton.setBounds (row.removeFromLeft (112).reduced (0, 2));
     row.removeFromLeft (8);
-    clearStaticButton.setBounds (row.removeFromLeft (118).reduced (0, 2));
-    row.removeFromLeft (10);
-    lockButton.setBounds        (row.removeFromLeft (140).reduced (0, 2));
-    bypassButton.setBounds      (row.removeFromRight (98).reduced (0, 2));
+    lockButton.setBounds        (row.removeFromLeft (128).reduced (0, 2));
+    bypassButton.setBounds      (row.removeFromRight (94).reduced (0, 2));
 }
 
 void CleanFeedEditor::paint (juce::Graphics& g)
 {
     paintHardware (g);
 
-    // knob captions
     g.setColour (juce::Colour (kDim));
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     for (auto* s : { &depth, &hold, &output })
-        g.drawText (s->getName(), s->getX(), s->getY() - 16, s->getWidth(), 13,
+        g.drawText (s->getName(), s->getX(), s->getY() - 15, s->getWidth(), 13,
                     juce::Justification::centred);
 
-    if (showAdvanced_)
+    if (sensOpen_)
     {
-        const char* sensNames[3] = { "SOFT", "HARD", "STATIC" };
-        juce::Slider* sensSliders[3] = { &softSens, &hardSens, &staticSens };
+        const char* names[3] = { "SOFT", "HARD", "STATIC" };
+        juce::Slider* sl[3] = { &softThr, &hardThr, &staticThr };
         for (int i = 0; i < 3; ++i)
         {
-            auto* sl = sensSliders[i];
             g.setColour (juce::Colour (kDim));
             g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
-            g.drawText (sensNames[i], sl->getX() - 50, sl->getY() + 2, 48, 14,
-                        juce::Justification::left);
+            g.drawText (names[i], sl[i]->getX() - 46, sl[i]->getY() + 2, 44, 14,
+                        juce::Justification::right);
         }
+    }
+
+    if (bbOpen_)
+    {
+        g.setColour (juce::Colour (kDim));
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        for (auto* s : { &bbThr, &bbAtk, &bbRel })
+            g.drawText (s->getName(), s->getX(), s->getY() - 13, s->getWidth(), 12,
+                        juce::Justification::centred);
+        paintLimiterGraph (g);
     }
 
     paintSpectrum (g);
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.6.0", getLocalBounds().reduced (16), juce::Justification::bottomRight);
+    g.drawText ("v3.7.0", getLocalBounds().reduced (14), juce::Justification::bottomRight);
 }
 
 void CleanFeedEditor::paintHardware (juce::Graphics& g)
@@ -244,7 +491,6 @@ void CleanFeedEditor::paintHardware (juce::Graphics& g)
     g.setGradientFill (bg);
     g.fillRect (full);
 
-    // brushed lines — cheap, once per paint
     g.setColour (juce::Colours::white.withAlpha (0.015f));
     for (int y = 0; y < getHeight(); y += 3)
         g.drawHorizontalLine (y, 0.0f, (float) getWidth());
@@ -253,7 +499,6 @@ void CleanFeedEditor::paintHardware (juce::Graphics& g)
     g.setColour (juce::Colour (kFace));
     g.fillRoundedRectangle (panel, 10.0f);
 
-    // bevel
     g.setColour (juce::Colours::white.withAlpha (0.07f));
     g.drawHorizontalLine ((int) panel.getY() + 1, panel.getX() + 10.0f, panel.getRight() - 10.0f);
     g.setColour (juce::Colours::black.withAlpha (0.45f));
@@ -261,7 +506,6 @@ void CleanFeedEditor::paintHardware (juce::Graphics& g)
     g.setColour (juce::Colour (0xff3a352e));
     g.drawRoundedRectangle (panel, 10.0f, 1.2f);
 
-    // corner screws
     auto screw = [&g] (float x, float y)
     {
         g.setColour (juce::Colour (0xff2c2823));
@@ -274,11 +518,47 @@ void CleanFeedEditor::paintHardware (juce::Graphics& g)
     screw (m, m); screw ((float) getWidth() - m, m);
     screw (m, (float) getHeight() - m); screw ((float) getWidth() - m, (float) getHeight() - m);
 
-    // engraved separator under the header
     g.setColour (juce::Colour (0xff0e0d0c));
-    g.fillRect (kMargin, 84, getWidth() - 2 * kMargin, 2);
+    g.fillRect (kMargin, 78, getWidth() - 2 * kMargin, 2);
     g.setColour (juce::Colours::white.withAlpha (0.05f));
-    g.fillRect (kMargin, 86, getWidth() - 2 * kMargin, 1);
+    g.fillRect (kMargin, 80, getWidth() - 2 * kMargin, 1);
+}
+
+void CleanFeedEditor::paintLimiterGraph (juce::Graphics& g)
+{
+    if (! bbOpen_ || bbGraphArea.isEmpty()) return;
+
+    auto p = bbGraphArea.toFloat();
+    g.setColour (juce::Colour (0xff0c0f0d));
+    g.fillRoundedRectangle (p, 4.0f);
+    g.setColour (juce::Colour (0xff3a352e));
+    g.drawRoundedRectangle (p, 4.0f, 1.0f);
+
+    auto plot = p.reduced (6.0f);
+    const float thr = bbThr.getValue();
+
+    // transfer curve: input dB (min .. max) with the same scale on both axes
+    juce::Path curve;
+    for (int i = 0; i <= 40; ++i)
+    {
+        const float t   = (float) i / 40.0f;
+        const float inDb = -48.0f + t * 48.0f;
+        const float outDb = std::min (inDb, thr);
+        const float x = plot.getX() + t * plot.getWidth();
+        const float y = plot.getBottom() - (outDb + 48.0f) / 48.0f * plot.getHeight();
+        if (i == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
+    }
+    g.setColour (juce::Colour (kGreen).withAlpha (0.85f));
+    g.strokePath (curve, juce::PathStrokeType (1.4f));
+
+    const float ty = plot.getBottom() - (thr + 48.0f) / 48.0f * plot.getHeight();
+    g.setColour (juce::Colour (kAmber).withAlpha (0.55f));
+    g.drawHorizontalLine ((int) ty, plot.getX(), plot.getRight());
+
+    g.setColour (juce::Colour (kDim));
+    g.setFont (juce::FontOptions (8.0f));
+    g.drawText ("IN → OUT", (int) plot.getX(), (int) plot.getY() + 1, 60, 9,
+                juce::Justification::left);
 }
 
 void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
@@ -293,7 +573,6 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     g.setColour (juce::Colour (0xff3a352e));
     g.drawRoundedRectangle (panel, 5.0f, 1.0f);
 
-    // header line
     const int nHard = proc.getHardNotches();
     const int nStat = proc.getStaticNotches();
     const int nSoft = proc.getSoftNotches();
@@ -327,7 +606,6 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     g.setColour (juce::Colour (0xff080a09));
     g.fillRect (plot);
 
-    // grid
     g.setFont (juce::FontOptions (8.0f));
     for (int db = 0; db >= -80; db -= 20)
     {
@@ -351,7 +629,6 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
                     juce::Justification::centred);
     }
 
-    // trace
     float spec[CleanFeedProcessor::kSpecBins] {};
     proc.copySpectrum (spec);
 
@@ -374,19 +651,17 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     g.setColour (juce::Colour (kGreen).withAlpha (0.85f));
     g.strokePath (curve, juce::PathStrokeType (1.2f));
 
-    // bypass dims the whole analyser
-    const bool bypassed = apvts.getRawParameterValue (CleanFeedProcessor::ID_BYPASS)->load() > 0.5f;
+    const bool bypassed = byp;
     if (bypassed)
     {
         g.setColour (juce::Colours::black.withAlpha (0.62f));
         g.fillRect (plot);
-        g.setColour (juce::Colour (0xffd9534f).withAlpha (0.75f));
+        g.setColour (juce::Colour (kRed).withAlpha (0.75f));
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.drawText ("BYPASS", (int) plot.getX(), (int) plot.getCentreY() - 8,
                     (int) plot.getWidth(), 16, juce::Justification::centred);
     }
 
-    // high-pass region
     const bool hpOn = apvts.getRawParameterValue (CleanFeedProcessor::ID_HP)->load() > 0.5f;
     if (hpOn)
     {
@@ -405,7 +680,6 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
                     juce::Justification::left);
     }
 
-    // notch markers
     auto marker = [&] (float f, juce::Colour c)
     {
         if (f < kFMin || f > kFMax) return;
@@ -422,7 +696,6 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     n = proc.getSoftFreqs (freqs);
     for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kBlue).withAlpha (0.6f));
 
-    // input level strip
     auto meter = juce::Rectangle<float> (plot.getX(), panel.getBottom() - 12.0f,
                                          plot.getWidth(), 3.0f);
     g.setColour (juce::Colour (0xff1c1a17));
@@ -435,7 +708,6 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
 
 void CleanFeedEditor::timerCallback()
 {
-    // The 50 Hz hum notch is pointless while the 24 dB/oct high-pass is on.
     const bool hp = apvts.getRawParameterValue (CleanFeedProcessor::ID_HP)->load() > 0.5f;
     if (humButton.isEnabled() == hp)
     {
@@ -443,5 +715,8 @@ void CleanFeedEditor::timerCallback()
         humButton.repaint();
     }
 
+    if (listOpen_) listPanel_->refresh();
+
     repaint (spectrumArea.expanded (4));
+    if (bbOpen_) repaint (bbGraphArea.expanded (4));
 }

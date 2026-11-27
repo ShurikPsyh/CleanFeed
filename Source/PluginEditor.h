@@ -2,8 +2,7 @@
  * CleanFeed — Editor UI
  *
  * Vintage test-gear styling: brushed charcoal panel, ivory knobs with amber
- * pointers, phosphor-green spectrum. Everything is vector-drawn — no bitmaps,
- * no extra CPU beyond the 20 Hz spectrum refresh.
+ * pointers, phosphor-green spectrum. Everything is vector-drawn.
  */
 
 #pragma once
@@ -43,22 +42,20 @@ public:
                            float pos, float startAngle, float endAngle,
                            juce::Slider&) override
     {
-        auto b = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (4.0f);
-        const float radius = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f - 4.0f;
+        auto b = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (3.0f);
+        const float radius = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f - 3.0f;
         const auto centre = b.getCentre();
         const float angle = startAngle + pos * (endAngle - startAngle);
 
-        // tick ring
         g.setColour (juce::Colour (kCream).withAlpha (0.30f));
         for (int i = 0; i <= 10; ++i)
         {
             const float a = startAngle + (float) i / 10.0f * (endAngle - startAngle);
-            const float r1 = radius + 2.0f, r2 = radius + (i % 5 == 0 ? 7.0f : 4.5f);
+            const float r1 = radius + 2.0f, r2 = radius + (i % 5 == 0 ? 6.0f : 4.0f);
             g.drawLine (centre.x + r1 * std::sin (a), centre.y - r1 * std::cos (a),
-                        centre.x + r2 * std::sin (a), centre.y - r2 * std::cos (a), 1.2f);
+                        centre.x + r2 * std::sin (a), centre.y - r2 * std::cos (a), 1.1f);
         }
 
-        // skirt + face
         g.setColour (juce::Colour (kDark));
         g.fillEllipse (centre.x - radius, centre.y - radius, radius * 2.0f, radius * 2.0f);
         g.setColour (juce::Colour (0xff3a352e));
@@ -71,9 +68,8 @@ public:
         g.setGradientFill (face);
         g.fillEllipse (centre.x - rFace, centre.y - rFace, rFace * 2.0f, rFace * 2.0f);
 
-        // pointer
         juce::Path p;
-        p.addRoundedRectangle (-1.6f, -rFace * 0.92f, 3.2f, rFace * 0.62f, 1.4f);
+        p.addRoundedRectangle (-1.5f, -rFace * 0.92f, 3.0f, rFace * 0.62f, 1.3f);
         p.applyTransform (juce::AffineTransform::rotation (angle).translated (centre));
         g.setColour (juce::Colour (kAmber));
         g.fillPath (p);
@@ -141,6 +137,8 @@ public:
     }
 };
 
+class NotchListPanel;
+
 // ===========================================================================
 // Editor
 // ===========================================================================
@@ -160,30 +158,41 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     CleanFeedLNF lnf;
 
-    juce::Slider softSens, hardSens, staticSens;
     juce::Slider depth, hold, output;
+    juce::Slider softThr, hardThr, staticThr;
+    juce::Slider bbThr, bbAtk, bbRel;
+
+    juce::TextButton sensBtn { "SENS" };
+    juce::TextButton bbBtn   { "BROADBAND" };
+    juce::TextButton listBtn { "NOTCHES" };
+
     juce::ToggleButton humButton  { "50 Hz hum" };
+    juce::ToggleButton hpButton   { "HP 100 Hz" };
     juce::TextButton   lockButton { "Lock notches" };
     juce::TextButton   bypassButton { "BYPASS" };
-    juce::ToggleButton hpButton   { "HP 100 Hz" };
     juce::TextButton   clearHardButton  { "Clear hard" };
     juce::TextButton   clearStaticButton { "Clear static" };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
-        aSoft, aHard, aStatic, aDepth, aHold, aOut;
+        aDepth, aHold, aOut, aSoft, aHard, aStatic, aBbThr, aBbAtk, aBbRel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         aBypass, aHum, aLock, aHp;
 
     juce::Label title, subtitle;
-    juce::Rectangle<int> spectrumArea;
-    juce::TextButton advButton { "SENS" };
-    bool showAdvanced_ = false;
+    juce::Rectangle<int> spectrumArea, bbGraphArea;
+    std::unique_ptr<NotchListPanel> listPanel_;
 
-    void configureKnob (juce::Slider&, const juce::String& name, double minV, double maxV, double midV);
-    void configureSens (juce::Slider&);
+    bool sensOpen_ = false;
+    bool bbOpen_   = false;
+    bool listOpen_ = false;
+
+    void configureKnob (juce::Slider&, const juce::String& name,
+                        double minV, double maxV, double midV, const juce::String& suffix);
+    void configureFader (juce::Slider&);
+    void updateWindow();
     void paintSpectrum (juce::Graphics&);
     void paintHardware (juce::Graphics&);
-    void toggleAdvanced();
+    void paintLimiterGraph (juce::Graphics&);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CleanFeedEditor)
 };

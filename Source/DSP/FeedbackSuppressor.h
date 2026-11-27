@@ -20,6 +20,8 @@
 
 #include <cmath>
 #include <algorithm>
+#include <mutex>
+#include <cstdint>
 
 // MSVC does not define M_PI without _USE_MATH_DEFINES; keep the DSP file
 // self-contained and portable.
@@ -42,6 +44,7 @@ namespace dsp
 class RealFFT
 {
 public:
+
     void prepare (int order)
     {
         order_ = order;
@@ -100,6 +103,7 @@ public:
     }
 
 private:
+
     int order_ = 0, n_ = 0;
     std::vector<float> cos_, sin_;
     std::vector<int>   rev_;
@@ -181,6 +185,27 @@ class FeedbackSuppressor
 public:
     enum Mode { Notch = 0, Broadband = 1, Hybrid = 2 };
 
+    // -----------------------------------------------------------------
+    // UI-facing notch list
+    // -----------------------------------------------------------------
+    struct NotchInfo
+    {
+        int   id     = 0;
+        int   type   = 0;      // 0 = hard, 1 = static, 2 = soft
+        float freq   = 0.0f;
+        bool  locked = false;
+    };
+
+    // Snapshot, sorted hard → static → soft, each by frequency.
+    int copyNotchList (NotchInfo* out, int max) const
+    {
+        std::lock_guard<std::mutex> lk (snapMutex_);
+        const int n = (max < snapCount_) ? max : snapCount_;
+        for (int i = 0; i < n; ++i) out[i] = snap_[i];
+        return n;
+    }
+
+
     static constexpr int kMaxNotches  = 24;
     static constexpr int kSoftNotches = 8;
     static constexpr int kFftOrder    = 11;          // 2048
@@ -233,7 +258,6 @@ public:
         frameCount_ = 0;
         activity_ = 0.0f;
         lastFeedbackFrame_ = -1000000;
-        bbTarget_ = 1.0f;
         recomputeNotchCoeffs();
     }
 
@@ -251,21 +275,31 @@ public:
         activeCount_ = 0;
         activity_ = 0.0f;
         lastFeedbackFrame_ = -1000000;
-        bbTarget_ = 1.0f;
     }
 
     // --- parameters -------------------------------------------------------
-    void setSensitivitySoft   (float v) { softSens_   = clamp01 (v); }
-    void setSensitivityHard   (float v) { hardSens_   = clamp01 (v); }
-    void setSensitivityStatic (float v) { staticSens_ = clamp01 (v); }
+    void setSoftThresholdDb   (float db) { softThrDb_   = std::max (2.0f,  std::min (24.0f, db)); }
+    void setHardThresholdDb   (float db) { hardThrDb_   = std::max (0.0f,  std::min (16.0f, db)); }
+    void setStaticThresholdDb (float db) { staticThrDb_ = std::max (0.0f,  std::min (16.0f, db)); }
+    float getSoftThresholdDb()   const noexcept { return softThrDb_; }
+    float getHardThresholdDb()   const noexcept { return hardThrDb_; }
+    float getStaticThresholdDb() const noexcept { return staticThrDb_; }
     void setDepth       (float v) { depth_ = clamp01 (v); }
     void setMode        (int   v) { mode_ = (v < 0) ? 0 : (v > 2 ? 2 : v); }
     void setBypass      (bool  v) { bypass_ = v; }
     void setFixedQ      (float q) { fixedQ_ = q; }   // 0 = automatic
     void setHoldMinutes (float m) { holdMinutes_ = std::max (0.1f, m); }
     void setOutputTrimDb (float db) { trimDb_ = db; }
+    void setBroadbandThrDb   (float db) { bbThrDb_     = std::max (-24.0f, std::min (0.0f, db)); }
+    void setBroadbandAttack  (float ms) { bbAttackMs_  = std::max (0.0f, std::min (100.0f, ms)); recomputeBbCoefs(); }
+    void setBroadbandRelease (float ms) { bbReleaseMs_ = std::max (40.0f, std::min (1000.0f, ms)); recomputeBbCoefs(); }
+    float getBroadbandThrDb() const noexcept { return bbThrDb_; }
+    float getBroadbandAttack() const noexcept { return bbAttackMs_; }
+    float getBroadbandRelease() const noexcept { return bbReleaseMs_; }
     void setHum50 (bool on) { hum50_ = on; }
-    void setLocked (bool on) { locked_ = on; }
+    void setLocked (bool on) { pushUi (UiCmd { CmdLockAll, 0, 0.0f, on ? 1 : 0 }); }
+    void setNotchFreq   (int id, float f) { pushUi (UiCmd { CmdSetFreq, id, f, 0 }); }
+    void setNotchLocked (int id, bool l)  { pushUi (UiCmd { CmdSetLock, id, 0.0f, l ? 1 : 0 }); }
     void setHighPass (bool on) { hpOn_ = on; }
     float getAutoGainDb() const noexcept { return autoGainDb_; }
 
@@ -370,7 +404,6 @@ public:
         activeCount_ = 0;
         activity_ = 0.0f;
         lastFeedbackFrame_ = -1000000;
-        bbTarget_ = 1.0f;
         autoGainDb_ = 0.0f;
         autoTargetDb_ = 0.0f;
         recomputeNotchCoeffs();
@@ -381,19 +414,17 @@ public:
     {
         if (numChannels <= 0 || numSamples <= 0 || channels == nullptr) return;
 
+        applyUiCommands();
         pushAnalysis (channels, numChannels, numSamples);
+        updateBBDuckTarget();
 
         if (bypass_)
             return;
 
-        updateBroadbandTarget();
-
         const bool useNotches = (mode_ != Broadband);
         // In Hybrid the duck is a fallback: it must not suppress the loop
         // before the notch tier has a chance to lock on.
-        const bool useBroadband = (mode_ == Broadband)
-                               || (mode_ == Hybrid && (activeCount_ == 0
-                                                       || activity_ > 0.5f));
+        const bool useBroadband = (mode_ != Notch);
         const int nch = std::min (numChannels, kMaxChannels);
 
         // Input level of this block (level proxy for the compensation).
@@ -450,14 +481,22 @@ public:
                             x += mix_[n] * (yn - x);
                         }
 
+                x *= makeup;
+
                 if (useBroadband)
                 {
-                    const float coef = (bbTarget_ < lim.bbGain) ? 0.0030f : 0.00003f;
-                    lim.bbGain += coef * (bbTarget_ - lim.bbGain);
-                    x *= lim.bbGain;
-                }
+                    const float lvl   = std::abs (x) + 1.0e-9f;
+                    const float lvlDb = 20.0f * std::log10 (lvl);
+                    const float tgtDb = std::min (0.0f, bbThrDb_ - lvlDb);
+                    const float coef  = (tgtDb < lim.bbGainDb) ? bbAttackCoef_ : bbReleaseCoef_;
+                    lim.bbGainDb += coef * (tgtDb - lim.bbGainDb);
 
-                x *= makeup;
+                    const float dcoef = (bbDuckTargetDb_ < lim.bbDuckDb) ? bbAttackCoef_
+                                                                        : bbReleaseCoef_;
+                    lim.bbDuckDb += dcoef * (bbDuckTargetDb_ - lim.bbDuckDb);
+
+                    x *= std::pow (10.0f, (lim.bbGainDb + lim.bbDuckDb) / 20.0f);
+                }
                 x = processLimiter (ch, x);
                 d[i] = x;
                 outSum += (double) x * x;
@@ -502,6 +541,88 @@ public:
 
 private:
     // ---------------------------------------------------------------------
+
+    // --- UI commands: message thread → audio thread ----------------------
+    enum UiCmdKind : int { CmdSetFreq, CmdSetLock, CmdLockAll };
+    struct UiCmd { int kind = 0; int id = 0; float f = 0.0f; int flag = 0; };
+
+    static constexpr int kUiCmdMax = 64;
+    UiCmd      uiCmds_[kUiCmdMax];
+    int        uiCmdCount_ = 0;
+    std::mutex uiMutex_;
+
+    void pushUi (const UiCmd& c)
+    {
+        std::lock_guard<std::mutex> lk (uiMutex_);
+        if (uiCmdCount_ < kUiCmdMax) uiCmds_[uiCmdCount_++] = c;
+    }
+
+    void applyUiCommands()
+    {
+        std::unique_lock<std::mutex> lk (uiMutex_, std::try_to_lock);
+        if (! lk.owns_lock()) return;
+        for (int i = 0; i < uiCmdCount_; ++i) applyUiCmd (uiCmds_[i]);
+        uiCmdCount_ = 0;
+    }
+
+    void applyUiCmd (const UiCmd& c)
+    {
+        NotchFilter* nt = nullptr;
+        SoftNotch*   sn = nullptr;
+        for (auto& n : notches_) if (n.active && n.id == c.id) { nt = &n; break; }
+        for (auto& n : soft_)    if (n.active && n.id == c.id) { sn = &n; break; }
+
+        if (c.kind == CmdLockAll)
+        {
+            for (auto& n : notches_) if (n.active) n.locked = (c.flag != 0);
+            for (auto& n : soft_)    if (n.active) n.locked = (c.flag != 0);
+            return;
+        }
+
+        const float f = std::max (100.0f, std::min (20000.0f, c.f));
+
+        if (c.kind == CmdSetFreq)
+        {
+            if (nt != nullptr) { nt->freq = f; nt->target = f; }
+            if (sn != nullptr) { sn->freq = f; sn->target = f; }
+            recomputeNotchCoeffs();
+            recomputeSoftCoeffs();
+        }
+        else if (c.kind == CmdSetLock)
+        {
+            if (nt != nullptr) nt->locked = (c.flag != 0);
+            if (sn != nullptr) sn->locked = (c.flag != 0);
+        }
+    }
+
+    NotchInfo snap_[kMaxNotches + kSoftNotches];
+    int       snapCount_ = 0;
+    mutable std::mutex snapMutex_;
+
+    void publishSnapshot()
+    {
+        NotchInfo tmp[kMaxNotches + kSoftNotches];
+        int n = 0;
+        for (int i = 0; i < kMaxNotches; ++i)
+            if (notches_[i].active)
+                tmp[n++] = NotchInfo { notches_[i].id, notches_[i].isStatic ? 1 : 0,
+                                       notches_[i].freq, notches_[i].locked };
+        for (int i = 0; i < kSoftNotches; ++i)
+            if (soft_[i].active)
+                tmp[n++] = NotchInfo { soft_[i].id, 2, soft_[i].freq, soft_[i].locked };
+
+        std::sort (tmp, tmp + n, [] (const NotchInfo& a, const NotchInfo& b)
+        {
+            if (a.type != b.type) return a.type < b.type;
+            return a.freq < b.freq;
+        });
+
+        std::unique_lock<std::mutex> lk (snapMutex_, std::try_to_lock);
+        if (! lk.owns_lock()) return;
+        for (int i = 0; i < n; ++i) snap_[i] = tmp[i];
+        snapCount_ = n;
+    }
+
     struct SoftNotch
     {
         bool  active   = false;
@@ -513,6 +634,8 @@ private:
         long  lastSeen = -1000000;
         int   lock     = 0;
         bool  promoted = false;     // already handed over to the static tier
+        int   id       = 0;         // stable identity for the UI
+        bool  locked   = false;     // frozen: no release, no auto move
     };
 
     struct NotchFilter
@@ -538,6 +661,8 @@ private:
         long  lastSeen   = -1000000;
         bool  isStatic   = false;
         float prominence = 0.0f;
+        int   id         = 0;         // stable identity for the UI
+        bool  locked     = false;     // frozen: no refresh, release or deepening
     };
 
     struct LimiterState
@@ -545,6 +670,8 @@ private:
         float env    = 0.0f;
         float gain   = 1.0f;
         float bbGain = 1.0f;
+        float bbGainDb = 0.0f;
+        float bbDuckDb = 0.0f;
     };
 
     struct Candidate
@@ -568,11 +695,12 @@ private:
     float  binHz_ = 48000.0f / kFftSize;
     int    numChannels_ = 2;
 
-    float  softSens_    = 0.35f;   // less sensitive by default
-    float  hardSens_    = 0.75f;
-    float  staticSens_  = 0.80f;
+    float  softThrDb_   = 14.4f;   // prominence needed, dB above the floor
+    float  hardThrDb_   = 6.3f;
+    float  staticThrDb_ = 5.6f;
     float  depth_       = 0.9f;
     int    mode_        = Hybrid;
+    int    nextId_      = 1;
     bool   bypass_      = false;
     float  fixedQ_      = 0.0f;
     float  holdMinutes_ = 5.0f;
@@ -586,7 +714,6 @@ private:
     SoftEvent softEvents_[8] {};
     float  trimDb_      = 0.0f;
     bool   hum50_       = false;
-    bool   locked_      = false;
     bool   hpOn_        = false;
     BiquadCoeffs hpCoeffs_[2] {};
     BiquadCoeffs humCoeffs_ {};
@@ -624,17 +751,28 @@ private:
 
     float spec_[kSpecBins] {};
     float activity_ = 0.0f;
-    float bbTarget_ = 1.0f;
+    float bbThrDb_     = -12.0f;
+    float bbAttackMs_  = 10.0f;
+    float bbReleaseMs_ = 200.0f;
+    float bbDuckTargetDb_ = 0.0f;
+    float bbAttackCoef_  = 0.5f;
+    float bbReleaseCoef_ = 0.001f;
 
     // ---------------------------------------------------------------------
 
-    // Per-tier thresholds: higher sensitivity → lower prominence needed.
-    float softThresholdDb() const   { return 20.0f - 16.0f * softSens_;   }
+    // Per-tier thresholds in dB of prominence above the local floor.
+    float softThresholdDb()   const { return softThrDb_;   }
+    float hardThresholdDb()   const { return hardThrDb_;   }
+    float staticThresholdDb() const { return staticThrDb_; }
+    bool  softEnabled()       const { return softThrDb_ < 23.5f; }
 
-    // The 2–18 kHz region is where feedback is most annoying, so it gets a
-    // 30 % lower (i.e. more sensitive) threshold than the rest of the spectrum.
-    static bool isHighBand (float f) noexcept { return f >= 2000.0f && f <= 18000.0f; }
-    static float bandScale (float f) noexcept { return isHighBand (f) ? 0.70f : 1.0f; }
+    // 95–500 Hz: 25 % less sensitive (mud/rumble), 2–18 kHz: 30 % more.
+    static float bandScale (float f) noexcept
+    {
+        if (f >= 95.0f && f < 500.0f)   return 1.25f;
+        if (f >= 2000.0f && f <= 18000.0f) return 0.70f;
+        return 1.0f;
+    }
 
     float thresholdFor (float freq, float baseDb) const
     {
@@ -646,12 +784,9 @@ private:
     float detectThresholdDb() const
     {
         float t = hardThresholdDb();
-        if (softSens_ > 0.02f) t = std::min (t, softThresholdDb());
+        if (softEnabled()) t = std::min (t, softThresholdDb());
         return t;
     }
-    float hardThresholdDb() const   { return 16.0f - 13.0f * hardSens_;   }
-    float staticThresholdDb() const { return 16.0f - 13.0f * staticSens_; }
-
     float softDepthDb() const
     {
         return -2.5f * depth_;      // gentle: never deeper than 2.5 dB
@@ -662,22 +797,31 @@ private:
         return -(10.0f + 50.0f * depth_);
     }
 
-    // How much broadband gain reduction this mode/depth asks for, in dB.
+    // Extra feedback-driven reduction on top of the limiter ceiling.
     float broadbandAmountDb() const
     {
         const float full = 6.0f + 10.0f * depth_;
         return (mode_ == Hybrid) ? full * 0.35f : full;
     }
 
-    void updateBroadbandTarget()
+    void updateBBDuckTarget()
     {
-        if (mode_ == Notch) { bbTarget_ = 1.0f; return; }
-
+        if (mode_ == Notch) { bbDuckTargetDb_ = 0.0f; return; }
         const long holdFrames = (long) (0.9 * fs_ / kHop);
         const bool present = (frameCount_ - lastFeedbackFrame_) < holdFrames;
+        bbDuckTargetDb_ = present ? -broadbandAmountDb() : 0.0f;
+    }
 
-        const float dB = present ? broadbandAmountDb() : 0.0f;
-        bbTarget_ = std::pow (10.0f, -dB / 20.0f);
+    void recomputeBbCoefs()
+    {
+        const auto coef = [] (float ms, double fs)
+        {
+            if (ms <= 0.05f) return 1.0f;
+            const double tau = (double) ms * 0.001;
+            return (float) (1.0 - std::exp (-1.0 / (tau * fs)));
+        };
+        bbAttackCoef_  = coef (bbAttackMs_,  fs_);
+        bbReleaseCoef_ = coef (bbReleaseMs_, fs_);
     }
 
     // --- peak helpers -----------------------------------------------------
@@ -728,6 +872,9 @@ private:
 
                 if (frameCount_ % kMaintainEvery == 0)
                     maintainNotches();
+
+                if (frameCount_ % 8 == 0)
+                    publishSnapshot();
             }
         }
     }
@@ -962,7 +1109,7 @@ private:
                 NotchFilter& nb = notches_[best];
 
                 // Locked: the notch is frozen, no refresh and no deepening.
-                if (locked_)
+                if (nb.locked)
                 {
                     matched[best] = true;
                     continue;
@@ -1015,17 +1162,18 @@ private:
 
             if (slot < 0)
             {
-                if (locked_) continue;   // locked: never steal an existing notch
+                // Steal the weakest *unlocked* hard notch; frozen ones are safe.
+                int weakest = -1;
+                for (int n = 0; n < kHardSlots; ++n)
                 {
-                    int weakest = 0;
-                    for (int n = 1; n < kHardSlots; ++n)
-                        if (notches_[n].prominence < notches_[weakest].prominence)
-                            weakest = n;
-
-                    if (confirmed[i].prominence < notches_[weakest].prominence + 6.0f)
-                        continue;
-                    slot = weakest;
+                    if (notches_[n].locked) continue;
+                    if (weakest < 0 || notches_[n].prominence < notches_[weakest].prominence)
+                        weakest = n;
                 }
+                if (weakest < 0) continue;
+                if (confirmed[i].prominence < notches_[weakest].prominence + 6.0f)
+                    continue;
+                slot = weakest;
             }
 
             const float fNew = (confirmed[i].cascade && confirmed[i].armFreq > 0.0f)
@@ -1034,6 +1182,8 @@ private:
             NotchFilter& nt = notches_[slot];
             nt.isStatic   = (slot >= kHardSlots);
             nt.active     = true;
+            if (nt.id == 0) nt.id = nextId_++;
+            nt.locked     = false;
             nt.freq       = fNew;
             nt.target     = fNew;
             nt.q          = defaultQ (fNew);
@@ -1073,11 +1223,10 @@ private:
     // fade notches that are no longer needed.
     void maintainNotches()
     {
-        if (locked_) return;
         for (int n = 0; n < kMaxNotches; ++n)
         {
             NotchFilter& nt = notches_[n];
-            if (! nt.active) continue;
+            if (! nt.active || nt.locked) continue;
 
             const int lo = std::max (2, (int) (nt.freq * 0.94f / binHz_));
             const int hi = std::min (kNumBins - 3, (int) (nt.freq * 1.06f / binHz_));
@@ -1206,7 +1355,7 @@ private:
     // taken down a few dB before the hard stage has to act.
     void updateSoftNotches (const Candidate* cand, int n)
     {
-        if (softSens_ <= 0.02f)      // SOFT = 0 → the soft tier is disabled
+        if (! softEnabled())         // soft threshold at max → tier off
         {
             for (auto& sn : soft_) sn = SoftNotch {};
             return;
@@ -1265,6 +1414,7 @@ private:
                 sn = SoftNotch {};
                 sn.active = true;
                 sn.q = 5.0f;
+                sn.id = nextId_++;
 
                 // If the same hum returns after the soft notch released, carry
                 // its accumulated persistence over instead of restarting.
@@ -1273,7 +1423,7 @@ private:
                     { sn.lock = m.lock; m.used = false; break; }
             }
 
-            sn.target   = cand[i].freq;
+            if (! sn.locked) sn.target = cand[i].freq;
             sn.lastSeen = frameCount_;
             sn.level    = cand[i].level;
             sn.depth    = 1.0f;                        // 0 ms attack
@@ -1302,6 +1452,7 @@ private:
         {
             SoftNotch& sn = soft_[s2];
             if (! sn.active) continue;
+            if (sn.locked) continue;       // frozen by the user
             if (used[s2]) continue;
 
             sn.lock = 0;
@@ -1458,6 +1609,8 @@ private:
 
         NotchFilter& nt = notches_[slot];
         nt.active       = true;
+        if (nt.id == 0) nt.id = nextId_++;
+        nt.locked       = false;
         nt.freq         = freq;
         nt.target       = freq;
         nt.q            = defaultQ (freq);
@@ -1520,7 +1673,7 @@ private:
         for (int n = 0; n < kMaxNotches; ++n)
         {
             NotchFilter& nt = notches_[n];
-            if (! nt.active) continue;
+            if (! nt.active || nt.locked) continue;
 
             nt.freq += 0.35f * (nt.target - nt.freq);
             nt.q    += 0.30f * (nt.qTarget - nt.q);

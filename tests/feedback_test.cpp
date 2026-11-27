@@ -86,9 +86,9 @@ static Result runScenario (const Options& o, double fs = 48000.0)
 {
     dsp::FeedbackSuppressor sup;
     sup.prepare (fs, 512, 1);
-    sup.setSensitivitySoft   (0.35f);
-    sup.setSensitivityHard   (0.75f);
-    sup.setSensitivityStatic (0.80f);
+    sup.setSoftThresholdDb   (14.4f);
+    sup.setHardThresholdDb   (6.3f);
+    sup.setStaticThresholdDb (5.6f);
     sup.setDepth (o.depth);
     sup.setHoldMinutes (o.holdMinutes);
     sup.setMode (o.mode);
