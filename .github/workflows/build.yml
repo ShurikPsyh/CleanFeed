@@ -52,7 +52,27 @@ jobs:
         shell: pwsh
         run: |
           cd Build/CleanFeed_artefacts/Release
-          Compress-Archive -Path VST3/CleanFeed.vst3 -DestinationPath CleanFeed-Windows-VST3.zip
+          New-Item -ItemType Directory -Path pkg | Out-Null
+          Copy-Item -Recurse VST3/CleanFeed.vst3 pkg/
+          @"
+          CleanFeed 3.6.0 - Feedback Suppressor (Windows VST3, x86_64)
+          ===========================================================
+
+          УСТАНОВКА
+          ---------
+          Распакуйте папку CleanFeed.vst3 (вместе с её содержимым) в:
+
+              C:\Program Files\Common Files\VST3\
+
+          Получится  C:\Program Files\Common Files\VST3\CleanFeed.vst3\Contents\...
+          Важно: .vst3 - это ПАПКА, а не отдельный файл.
+
+          Перезапустите DAW. Плагин: FX -> Restoration -> CleanFeed (Shorokhov Audio).
+
+          Если Windows SmartScreen предупреждает о неизвестном издателе -
+          это нормально для неподписанной сборки: "Подробнее" -> "Выполнить в любом случае".
+          "@ | Set-Content pkg/README.txt -Encoding UTF8
+          Compress-Archive -Path pkg/* -DestinationPath CleanFeed-Windows-VST3.zip
           Get-ChildItem *.zip | Format-Table Name, Length
 
       - name: Upload artefacts
@@ -61,3 +81,24 @@ jobs:
           name: CleanFeed-${{ matrix.name }}
           path: |
             Build/CleanFeed_artefacts/Release/*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Show files
+        run: find artifacts -type f -name '*.zip' -exec ls -lh {} \;
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: CleanFeed ${{ github.ref_name }}
+          generate_release_notes: true
+          files: artifacts/**/*.zip
