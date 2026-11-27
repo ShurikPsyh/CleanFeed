@@ -204,7 +204,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     configureKnob (depth,  "DEPTH",  0.0, 100.0, 50.0, " %");
     configureKnob (hold,   "HOLD",   0.0, 1.0, 0.3742, "");
     configureKnob (output, "OUTPUT", -12.0, 12.0, 0.0, " dB");
-    depth.setNumDecimalPlacesToDisplay (0);
+    depth.setRange (0.0, 100.0, 1.0);
 
     hold.textFromValueFunction = [] (double v)
     {
@@ -227,12 +227,18 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     hardThr.setRange (0.0, 16.0, 0.1);
     staticThr.setRange (0.0, 16.0, 0.1);
     for (auto* s : { &softThr, &hardThr, &staticThr }) s->setTextValueSuffix (" dB");
+    softThr.setTooltip   ("Soft tier: prominence threshold in dB - lower = more sensitive");
+    hardThr.setTooltip   ("Hard tier: prominence threshold in dB - lower = more sensitive");
+    staticThr.setTooltip ("Static tier: prominence threshold in dB - lower = more sensitive");
 
     configureKnob (bbThr, "THRESH", -24.0, 0.0, -12.0, " dB");
     configureKnob (bbAtk, "ATTACK", 0.0, 100.0, 10.0, " ms");
     configureKnob (bbRel, "RELEASE", 40.0, 1000.0, 200.0, " ms");
     bbAtk.setNumDecimalPlacesToDisplay (0);
     bbRel.setNumDecimalPlacesToDisplay (0);
+    bbThr.setTooltip ("Limiter ceiling: signal above this level is reduced");
+    bbAtk.setTooltip ("Attack time - how fast the limiter clamps down");
+    bbRel.setTooltip ("Release time - how fast it recovers");
 
     for (auto* k : { &depth, &hold, &output })
         addAndMakeVisible (*k);
@@ -324,7 +330,8 @@ void CleanFeedEditor::configureKnob (juce::Slider& s, const juce::String& name,
     s.setRange (minV, maxV, 0.01);
     s.setNumDecimalPlacesToDisplay (2);
     if (suffix.isNotEmpty()) s.setTextValueSuffix (suffix);
-    if (midV > minV && midV < maxV) s.setSkewFactorFromMidPoint (midV);
+    if (midV > minV && midV < maxV && midV > 0.0)   // log skew is undefined at 0
+        s.setSkewFactorFromMidPoint (midV);
     s.setDoubleClickReturnValue (true, midV);
 }
 
@@ -353,6 +360,7 @@ void CleanFeedEditor::updateWindow()
 
     setSize (w, h);
     resized();
+    if (listOpen_) listPanel_->refresh();
 }
 
 void CleanFeedEditor::resized()
@@ -479,7 +487,8 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.7.0", getLocalBounds().reduced (14), juce::Justification::bottomRight);
+    g.drawText ("v3.7.0", juce::Rectangle<int> (kMargin, 62, 120, 12),
+                juce::Justification::topLeft);
 }
 
 void CleanFeedEditor::paintHardware (juce::Graphics& g)
@@ -704,6 +713,15 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     g.setColour (lvl > 0.9f ? juce::Colour (kRed)
                             : (lvl > 0.65f ? juce::Colour (kAmber) : juce::Colour (kGreen)));
     g.fillRect (meter.withWidth (meter.getWidth() * lvl));
+}
+
+void CleanFeedEditor::debugOpenPanels (bool sens, bool bb, bool list)
+{
+    sensBtn.setToggleState (sens, juce::dontSendNotification);
+    bbBtn.setToggleState   (bb,   juce::dontSendNotification);
+    listBtn.setToggleState (list, juce::dontSendNotification);
+    sensOpen_ = sens; bbOpen_ = bb; listOpen_ = list;
+    updateWindow();
 }
 
 void CleanFeedEditor::timerCallback()

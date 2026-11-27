@@ -153,6 +153,9 @@ public:
     void resized() override;
     void timerCallback() override;
 
+    // dev/test helper: open the optional panels programmatically
+    void debugOpenPanels (bool sens, bool bb, bool list);
+
 private:
     CleanFeedProcessor& proc;
     juce::AudioProcessorValueTreeState& apvts;

@@ -42,7 +42,7 @@ CleanFeedProcessor::createParameterLayout()
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_DEPTH, "Depth",
-        NormalisableRange<float> (0.0f, 100.0f, 0.5f), 90.0f));
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 90.0f));
 
     // Hold is stored normalised (0..1) and mapped logarithmically to
     // 1…30 minutes, so host automation stays linear in the knob.

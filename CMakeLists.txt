@@ -122,3 +122,22 @@ message(STATUS "=== CleanFeed Build ===")
 message(STATUS "JUCE:     ${JUCE_PATH}")
 message(STATUS "Formats:  VST3 + AU")
 message(STATUS "=======================")
+# ==========================================================================
+# Dev tool: off-screen UI screenshot (macOS/Linux/Windows)
+# ==========================================================================
+juce_add_console_app(CleanFeedShot PRODUCT_NAME "CleanFeedShot")
+target_sources(CleanFeedShot PRIVATE
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    tools/screenshot.cpp)
+target_include_directories(CleanFeedShot PRIVATE Source)
+target_compile_definitions(CleanFeedShot PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_MODAL_LOOPS_PERMITTED=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_STRICT_REFCOUNTEDPOINTER=1)
+target_link_libraries(CleanFeedShot PRIVATE
+    juce::juce_audio_processors
+    juce::juce_gui_basics
+    juce::juce_recommended_config_flags)
