@@ -1,6 +1,6 @@
 {
   "Name": "CleanFeed",
-  "Version": "3.9.5",
+  "Version": "3.9.6",
   "Factory Info": {
     "Vendor": "Shorokhov Audio",
     "URL": "",
@@ -17,7 +17,7 @@
       "Category": "Audio Module Class",
       "Name": "CleanFeed",
       "Vendor": "Shorokhov Audio",
-      "Version": "3.9.5",
+      "Version": "3.9.6",
       "SDKVersion": "VST 3.8.0",
       "Sub Categories": [
         "Fx",
@@ -32,7 +32,7 @@
       "Category": "Component Controller Class",
       "Name": "CleanFeed",
       "Vendor": "Shorokhov Audio",
-      "Version": "3.9.5",
+      "Version": "3.9.6",
       "SDKVersion": "VST 3.8.0",
       "Sub Categories": [
         "Fx",

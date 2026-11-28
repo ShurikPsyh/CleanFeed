@@ -202,7 +202,8 @@ public:
     int copyNotchList (NotchInfo* out, int max) const
     {
         std::lock_guard<std::mutex> lk (snapMutex_);
-        const int n = (max < snapCount_) ? max : snapCount_;
+        const int cap = (int) (sizeof (snap_) / sizeof (snap_[0]));
+        const int n = std::min (std::min (max, snapCount_), cap);
         for (int i = 0; i < n; ++i) out[i] = snap_[i];
         return n;
     }
@@ -648,24 +649,24 @@ private:
         }
     }
 
-    NotchInfo snap_[kMaxNotches + kSoftNotches];
+    NotchInfo snap_[kMaxNotches + kSoftNotches + kFastNotches];
     int       snapCount_ = 0;
     mutable std::mutex snapMutex_;
 
     void publishSnapshot()
     {
-        NotchInfo tmp[kMaxNotches + kSoftNotches];
+        NotchInfo tmp[kMaxNotches + kSoftNotches + kFastNotches];
         int n = 0;
-        for (int i = 0; i < kMaxNotches; ++i)
+        for (int i = 0; i < kMaxNotches && n < 38; ++i)
             if (notches_[i].active)
                 tmp[n++] = NotchInfo { notches_[i].id, notches_[i].isStatic ? 1 : 0, i,
                                        notches_[i].freq, notches_[i].locked,
                                        notches_[i].manual };
-        for (int i = 0; i < kSoftNotches; ++i)
+        for (int i = 0; i < kSoftNotches && n < 38; ++i)
             if (soft_[i].active)
                 tmp[n++] = NotchInfo { soft_[i].id, 2, kMaxNotches + i,
                                        soft_[i].freq, soft_[i].locked, soft_[i].manual };
-        for (int i = 0; i < kFastNotches; ++i)
+        for (int i = 0; i < kFastNotches && n < (int) (sizeof (tmp) / sizeof (tmp[0])); ++i)
             if (fast_[i].active && fast_[i].depth > 0.05f)
                 tmp[n++] = NotchInfo { fast_[i].id, 3, kMaxNotches + kSoftNotches + i,
                                        fast_[i].freq, false, false };
