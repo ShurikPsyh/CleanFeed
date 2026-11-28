@@ -21,11 +21,12 @@ namespace
     {
         return type == 0 ? juce::Colour (kRed)
              : type == 1 ? juce::Colour (kAmber)
-                         : juce::Colour (kBlue);
+             : type == 2 ? juce::Colour (kBlue)
+                         : juce::Colour (kGreen);
     }
     const char* typeName (int type)
     {
-        return type == 0 ? "HARD" : type == 1 ? "STAT" : "SOFT";
+        return type == 0 ? "HARD" : type == 1 ? "STAT" : type == 2 ? "SOFT" : "FAST";
     }
 }
 
@@ -199,7 +200,7 @@ private:
 class NotchListPanel : public juce::Component
 {
 public:
-    static constexpr int kRows = 32;
+    static constexpr int kRows = 38;
 
     explicit NotchListPanel (CleanFeedProcessor& p)
         : proc (p)
@@ -616,7 +617,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.4", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.5", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 
@@ -714,6 +715,7 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     const int nHard = proc.getHardNotches();
     const int nStat = proc.getStaticNotches();
     const int nSoft = proc.getSoftNotches();
+    const int nFast = proc.getFastNotches();
     const bool byp  = apvts.getRawParameterValue (CleanFeedProcessor::ID_BYPASS)->load() > 0.5f;
     const float act = proc.getActivity();
 
@@ -735,7 +737,7 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     g.setFont (juce::FontOptions (10.0f));
     const bool capturing = apvts.getRawParameterValue (CleanFeedProcessor::ID_CAPTURE)->load() > 0.5f;
     juce::String status = juce::String (nHard) + " HARD   " + juce::String (nStat) + " STATIC   "
-                        + juce::String (nSoft) + " SOFT";
+                        + juce::String (nSoft) + " SOFT   " + juce::String (nFast) + " FAST";
     if (capturing || proc.getCapturedCount() > 0)
         status = juce::String (proc.getCapturedCount()) + " CAPTURED   |   " + status;
     g.setColour (capturing ? juce::Colour (kRed) : juce::Colour (kDim));
@@ -837,6 +839,8 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kAmber));
     n = proc.getSoftFreqs (freqs);
     for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kBlue).withAlpha (0.6f));
+    n = proc.getFastFreqs (freqs);
+    for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kGreen).withAlpha (0.8f));
 
     auto meter = juce::Rectangle<float> (plot.getX(), panel.getBottom() - 12.0f,
                                          plot.getWidth(), 3.0f);

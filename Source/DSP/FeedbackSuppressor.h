@@ -210,6 +210,7 @@ public:
 
     static constexpr int kMaxNotches  = 24;
     static constexpr int kSoftNotches = 8;
+    static constexpr int kFastNotches = 6;   // fast narrow resonances in Live
     static constexpr int kFftOrder    = 12;          // 4096
     static constexpr int kFftSize     = 1 << kFftOrder;
     static constexpr int kHop         = 64;          // 1.3 ms @ 48k
@@ -259,7 +260,7 @@ public:
 
         for (auto& n : notches_) n = NotchFilter {};
 
-        channelState_.assign ((size_t) kMaxChannels * (kMaxNotches + kSoftNotches + 3), BiquadState {});
+        channelState_.assign ((size_t) kMaxChannels * (kMaxNotches + kSoftNotches + kFastNotches + 3), BiquadState {});
         limiterState_.assign ((size_t) kMaxChannels, LimiterState {});
 
         frameCount_ = 0;
@@ -374,6 +375,21 @@ public:
         return c;
     }
 
+    int getFastNotchCount() const noexcept
+    {
+        int c = 0;
+        for (auto& f : fast_) if (f.active && f.depth > 0.05f) ++c;
+        return c;
+    }
+
+    int getFastNotchFreqs (float* out, int maxCount) const
+    {
+        int n = 0;
+        for (auto& f : fast_)
+            if (f.active && f.depth > 0.05f && n < maxCount) out[n++] = f.freq;
+        return n;
+    }
+
     int getSoftNotchCount() const noexcept
     {
         int c = 0;
@@ -470,10 +486,11 @@ public:
             float* d = channels[ch];
             if (d == nullptr) continue;
 
-            const int stride = kMaxNotches + kSoftNotches + 3;
+            const int stride = kMaxNotches + kSoftNotches + kFastNotches + 3;
             BiquadState* st  = &channelState_[(size_t) ch * stride];
             BiquadState* sst = st + kMaxNotches;
-            BiquadState* hst = st + kMaxNotches + kSoftNotches;
+            BiquadState* fst = st + kMaxNotches + kSoftNotches;
+            BiquadState* hst = fst + kFastNotches;
             BiquadState* hpf = hst + 1;   // two stages for 24 dB/oct
             LimiterState& lim = limiterState_[(size_t) ch];
 
@@ -495,6 +512,13 @@ public:
                     {
                         const float yn = sst[n].process (x, softCoeffs_[n]);
                         x += softMix_[n] * (yn - x);
+                    }
+
+                for (int n = 0; n < kFastNotches; ++n)
+                    if (fast_[n].active && fast_[n].depth > 0.001f)
+                    {
+                        const float yn = fst[n].process (x, fastCoeffs_[n]);
+                        x += fastMix_[n] * (yn - x);
                     }
 
                 if (useNotches)
@@ -641,6 +665,10 @@ private:
             if (soft_[i].active)
                 tmp[n++] = NotchInfo { soft_[i].id, 2, kMaxNotches + i,
                                        soft_[i].freq, soft_[i].locked, soft_[i].manual };
+        for (int i = 0; i < kFastNotches; ++i)
+            if (fast_[i].active && fast_[i].depth > 0.05f)
+                tmp[n++] = NotchInfo { fast_[i].id, 3, kMaxNotches + kSoftNotches + i,
+                                       fast_[i].freq, false, false };
 
         std::unique_lock<std::mutex> lk (snapMutex_, std::try_to_lock);
         if (! lk.owns_lock()) return;
@@ -664,6 +692,17 @@ private:
         bool  manual   = false;     // frequency was set by the user
         bool  wasIsolated = false;  // the peak that created it was a lone howl
         float prominence  = 0.0f;   // peak strength when it was tracked
+    };
+
+    struct FastNotch
+    {
+        bool  active   = false;
+        float freq     = 1000.0f;
+        float q        = 30.0f;
+        float depth    = 0.0f;      // 0…1, quick attack / 1 s release
+        float target   = 1.0f;
+        long  lastSeen = -1000000;
+        int   id       = 0;
     };
 
     struct NotchFilter
@@ -786,6 +825,10 @@ private:
     SoftNotch  soft_[kSoftNotches];
     BiquadCoeffs softCoeffs_[kSoftNotches];
     float        softMix_[kSoftNotches] {};
+
+    FastNotch    fast_[kFastNotches];
+    BiquadCoeffs fastCoeffs_[kFastNotches];
+    float        fastMix_[kFastNotches] {};
 
     NotchFilter notches_[kMaxNotches];
     BiquadCoeffs coeffs_[kMaxNotches];
@@ -1163,6 +1206,7 @@ private:
 
         // Soft first tier: always-on, shallow, instant attack.
         updateSoftNotches (cand, numCand);
+        updateFastNotches (cand, numCand);
 
         // Third tier is disabled: it never outlived the hard tier and
         // sometimes mis-classified harmonic content.
@@ -1415,6 +1459,7 @@ private:
         // Stale notches are handled by maintainNotches() (graceful fade).
         recomputeNotchCoeffs();
         recomputeSoftCoeffs();
+        recomputeFastCoeffs();
         recomputeHum();
         recomputeHighPass();
         updateActiveCount();
@@ -1622,6 +1667,7 @@ private:
 
         recomputeNotchCoeffs();
         recomputeSoftCoeffs();
+        recomputeFastCoeffs();
         recomputeHum();
         recomputeHighPass();
         updateActiveCount();
@@ -1991,6 +2037,84 @@ private:
             const float amp = std::pow (10.0f, g / 20.0f);      // residual at centre
             coeffs_[n] = makeNotch (fs_, (double) nt.freq, (double) nt.q);
             mix_[n]    = std::max (0.0f, std::min (0.99999f, 1.0f - amp));
+        }
+    }
+
+    void recomputeFastCoeffs()
+    {
+        const float gDb = depthGainDb();
+        for (int i = 0; i < kFastNotches; ++i)
+        {
+            FastNotch& f = fast_[i];
+            if (! f.active || f.depth < 0.001f)
+            {
+                fastMix_[i] = 0.0f;
+                fastCoeffs_[i] = BiquadCoeffs {};
+                continue;
+            }
+            const float g   = gDb * 0.85f * std::max (0.0f, std::min (1.0f, f.depth));
+            const float amp = std::pow (10.0f, g / 20.0f);
+            fastCoeffs_[i] = makeNotch (fs_, (double) f.freq, (double) f.q);
+            fastMix_[i]    = std::max (0.0f, std::min (0.99999f, 1.0f - amp));
+        }
+    }
+
+    // Fast narrow first line for Live: instant catch, 1 s release.
+    void updateFastNotches (const Candidate* cand, int n)
+    {
+        const float up   = (float) kHop / (float) (fs_ * 0.008);   // 8 ms attack
+        const float down = (float) kHop / (float) (fs_ * 1.0);     // 1 s release
+
+        for (auto& f : fast_)
+        {
+            if (! f.active) continue;
+            if ((frameCount_ - f.lastSeen) > (long) (0.25 * fs_ / kHop))
+                f.depth = std::max (0.0f, f.depth - down);
+            else
+                f.depth = std::min (1.0f, f.depth + up);
+            if (f.depth <= 0.001f) f = FastNotch {};
+        }
+
+        if (! live_ || capturing_) return;
+
+        for (int i = 0; i < n; ++i)
+        {
+            if (! cand[i].isolated || cand[i].age < 8) continue;
+            if (cand[i].prominence < thresholdFor (cand[i].freq, hardThresholdDb())) continue;
+
+            // already held by a fast notch?
+            bool held = false;
+            for (auto& f : fast_)
+                if (f.active && std::abs (std::log2 (cand[i].freq / f.freq)) < 0.08f)
+                { f.lastSeen = frameCount_; held = true; break; }
+            if (held) continue;
+
+            // already handled by a permanent notch?
+            bool covered = false;
+            for (auto& nt : notches_)
+                if (nt.active && std::abs (std::log2 (cand[i].freq / nt.freq)) < 0.10f)
+                { covered = true; break; }
+            if (covered) continue;
+
+            int slot = -1;
+            for (int k = 0; k < kFastNotches; ++k) if (! fast_[k].active) { slot = k; break; }
+            if (slot < 0)
+            {
+                // replace the one that has been idle longest
+                long oldest = 0;
+                for (int k = 1; k < kFastNotches; ++k)
+                    if (fast_[k].lastSeen < fast_[oldest].lastSeen) oldest = k;
+                slot = oldest;
+            }
+
+            FastNotch& f = fast_[slot];
+            f = FastNotch {};
+            f.active   = true;
+            f.id       = nextId_++;
+            f.freq     = cand[i].freq;
+            f.q        = std::max (20.0f, std::min (40.0f, cand[i].qEst));
+            f.depth    = 0.0f;
+            f.lastSeen = frameCount_;
         }
     }
 

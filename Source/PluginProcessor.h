@@ -52,6 +52,7 @@ public:
     int getHardFreqs (float* out)   const { return engine.getHardNotchFreqs (out, 12); }
     int getStaticFreqs (float* out) const { return engine.getStaticNotchFreqs (out, 12); }
     int getSoftFreqs (float* out)   const { return engine.getSoftNotchFreqs (out, 8); }
+    int getFastFreqs (float* out)   const { return engine.getFastNotchFreqs (out, 6); }
     int getStaticNotches() const noexcept { return staticNotches_.load(); }
     int getHardNotches()   const noexcept { return hardNotches_.load(); }
     void requestClearNotches() noexcept { clearRequest_.store (true); }
@@ -70,6 +71,7 @@ public:
     float getInputLevel()    const noexcept { return inputLevel_.load(); }
     int   getActiveNotches() const noexcept { return notches_.load(); }
     int   getSoftNotches()   const noexcept { return softNotches_.load(); }
+    int   getFastNotches()   const noexcept { return fastNotches_.load(); }
     float getAutoGainDb()    const noexcept { return engine.getAutoGainDb(); }
 
     static constexpr const char* ID_SOFT_THR   = "softthr";
@@ -100,6 +102,7 @@ private:
     std::atomic<float> inputLevel_ { 0.0f };
     std::atomic<int>   notches_    { 0 };
     std::atomic<int>   softNotches_{ 0 };
+    std::atomic<int>   fastNotches_{ 0 };
     std::atomic<int>   staticNotches_{ 0 };
     std::atomic<int>   hardNotches_ { 0 };
     std::atomic<bool>  clearRequest_ { false };
