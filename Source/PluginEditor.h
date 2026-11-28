@@ -168,6 +168,9 @@ private:
     juce::TextButton sensBtn { "SENS" };
     juce::TextButton bbBtn   { "BROADBAND" };
     juce::TextButton listBtn { "NOTCHES" };
+    juce::TextButton liveBtn { "LIVE" };
+    juce::TextButton smartBtn { "SMART" };
+    juce::TextButton capBtn   { "CAPTURE" };
 
     juce::ToggleButton humButton  { "50 Hz hum" };
     juce::ToggleButton hpButton   { "HP 100 Hz" };
@@ -179,7 +182,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         aDepth, aHold, aOut, aSoft, aHard, aStatic, aBbThr, aBbAtk, aBbRel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
-        aBypass, aHum, aLock, aHp;
+        aBypass, aHum, aLock, aHp, aLive, aSmart, aCapture;
 
     juce::Label title, subtitle;
     juce::Rectangle<int> spectrumArea, bbGraphArea;

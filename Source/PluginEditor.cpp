@@ -9,6 +9,7 @@ namespace
     constexpr juce::uint32 kAmber  = 0xffe0a33c;
     constexpr juce::uint32 kRed    = 0xffd9534f;
     constexpr juce::uint32 kBlue   = 0xff6fa8dc;
+    constexpr juce::uint32 kDark   = 0xff141311;
 
     constexpr int kMargin = 16;
     constexpr float kFMin = 40.0f;
@@ -29,6 +30,37 @@ namespace
 }
 
 // ===========================================================================
+// Palm button: marks a notch as fully manual
+// ===========================================================================
+class PalmButton : public juce::Button
+{
+public:
+    PalmButton() : juce::Button ("palm") { setClickingTogglesState (true); }
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (2.0f);
+        const bool on = getToggleState();
+        const juce::Colour c = on ? juce::Colour (kAmber) : juce::Colour (0xff8f8674);
+
+        g.setColour (juce::Colour (kDark));
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (on ? juce::Colour (kAmber) : juce::Colour (0xff4a443b));
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+
+        auto palm = r.reduced (r.getWidth() * 0.26f, r.getHeight() * 0.30f);
+        g.setColour (c.withAlpha (over ? 1.0f : 0.85f));
+        g.fillRoundedRectangle (palm, 2.0f);
+        for (int i = 0; i < 3; ++i)
+        {
+            const float x = palm.getX() + palm.getWidth() * (0.12f + 0.30f * (float) i);
+            g.fillRoundedRectangle (x, palm.getY() - r.getHeight() * 0.20f,
+                                    palm.getWidth() * 0.18f, palm.getHeight() * 0.7f, 1.4f);
+        }
+    }
+};
+
+// ===========================================================================
 // One row of the notch list
 // ===========================================================================
 class NotchRow : public juce::Component
@@ -38,6 +70,7 @@ public:
     {
         addAndMakeVisible (freq);
         addAndMakeVisible (lock);
+        addAndMakeVisible (palm);
 
         freq.setSliderStyle (juce::Slider::LinearHorizontal);
         freq.setTextBoxStyle (juce::Slider::TextBoxRight, false, 66, 18);
@@ -48,8 +81,10 @@ public:
         freq.setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xff4a443b));
         freq.onValueChange = [this]
         {
-            if (! updating && onFreq) onFreq (id, (float) freq.getValue());
+            if (! updating && onFreq) { touch(); onFreq (id, (float) freq.getValue()); }
         };
+        freq.onDragStart = [this] { dragging_ = true;  touch(); };
+        freq.onDragEnd   = [this] { dragging_ = false; touch(); };
 
         lock.setButtonText ("L");
         lock.setClickingTogglesState (true);
@@ -57,21 +92,65 @@ public:
         lock.setTooltip ("Lock this notch");
         lock.onClick = [this]
         {
-            if (! updating && onLock) onLock (id, lock.getToggleState());
+            if (! updating && onLock) { touch(); onLock (id, lock.getToggleState()); }
+        };
+
+        palm.setTooltip ("Manual: frequency never changes by itself and the slot is never taken over");
+        palm.onClick = [this]
+        {
+            if (! updating && onManual) { touch(); onManual (id, palm.getToggleState()); }
         };
     }
 
     std::function<void (int, float)> onFreq;
     std::function<void (int, bool)>  onLock;
+    std::function<void (int, bool)>  onManual;
+
+    // True while the user is dragging or typing in this row: the list must
+    // not re-sort under the cursor or the row would bind to another notch.
+    bool isBusy() const
+    {
+        // Explicit drag state, with a time-based safety net so the list can
+        // never stay frozen if a drag-end event is lost.
+        const auto dt = juce::Time::getMillisecondCounter() - lastTouch_;
+        return (dragging_ && dt < 3000) || dt < 400;
+    }
 
     void refresh (const dsp::FeedbackSuppressor::NotchInfo& n)
     {
         updating = true;
         id   = n.id;
         type = n.type;
-        if (std::abs (freq.getValue() - (double) n.freq) > 0.5)
+        occupied = true;
+        if (std::abs (freq.getValue() - (double) n.freq) > 0.5
+            && ! (dragging_ && freq.isMouseButtonDown()))
             freq.setValue (n.freq, juce::dontSendNotification);
         lock.setToggleState (n.locked, juce::dontSendNotification);
+        palm.setToggleState (n.manual, juce::dontSendNotification);
+        freq.setEnabled (true);
+        lock.setEnabled (true);
+        palm.setEnabled (true);
+        freq.setVisible (true);
+        lock.setVisible (true);
+        palm.setVisible (true);
+        updating = false;
+        repaint();
+    }
+
+    void clearRow()
+    {
+        updating = true;
+        id = 0;
+        type = -1;
+        occupied = false;
+        freq.setEnabled (false);
+        lock.setEnabled (false);
+        palm.setEnabled (false);
+        freq.setVisible (false);
+        lock.setVisible (false);
+        palm.setVisible (false);
+        lock.setToggleState (false, juce::dontSendNotification);
+        palm.setToggleState (false, juce::dontSendNotification);
         updating = false;
         repaint();
     }
@@ -79,6 +158,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto chip = getLocalBounds().removeFromLeft (50).reduced (2, 5).toFloat();
+        if (! occupied)
+        {
+            g.setColour (juce::Colour (0xff33302b));
+            g.drawRoundedRectangle (chip, 3.0f, 1.0f);
+            return;
+        }
         g.setColour (typeColour (type).withAlpha (0.18f));
         g.fillRoundedRectangle (chip, 3.0f);
         g.setColour (typeColour (type));
@@ -90,15 +175,22 @@ public:
     {
         auto r = getLocalBounds();
         r.removeFromLeft (52);
-        lock.setBounds (r.removeFromRight (30).reduced (1, 3));
+        lock.setBounds (r.removeFromRight (26).reduced (1, 3));
+        palm.setBounds (r.removeFromRight (26).reduced (1, 3));
         freq.setBounds (r.reduced (0, 1));
     }
 
 private:
     juce::Slider freq;
     juce::TextButton lock;
-    int  id = 0, type = 0;
+    PalmButton palm;
+    int  id = 0, type = -1;
+    bool occupied = false;
     bool updating = false;
+    bool dragging_ = false;
+    juce::uint32 lastTouch_ = 0;
+
+    void touch() { lastTouch_ = juce::Time::getMillisecondCounter(); }
 };
 
 // ===========================================================================
@@ -114,15 +206,21 @@ public:
     {
         viewport.setViewedComponent (&content, false);
         addAndMakeVisible (viewport);
-        viewport.setScrollBarsShown (true, false);
+        viewport.setScrollBarsShown (true, false, true);
+        viewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId,
+                                                   juce::Colour (kAmber).withAlpha (0.45f));
+        viewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId,
+                                                   juce::Colour (0xff141311));
         viewport.setColour (juce::ScrollBar::thumbColourId, juce::Colour (kAmber).withAlpha (0.4f));
 
         for (int i = 0; i < kRows; ++i)
         {
             rows[i] = std::make_unique<NotchRow>();
-            rows[i]->onFreq = [this] (int id, float f) { proc.setNotchFreq (id, f); };
-            rows[i]->onLock = [this] (int id, bool l) { proc.setNotchLocked (id, l); };
-            content.addChildComponent (*rows[i]);
+            rows[i]->onFreq   = [this] (int id, float f) { proc.setNotchFreq (id, f); };
+            rows[i]->onLock   = [this] (int id, bool l)  { proc.setNotchLocked (id, l); };
+            rows[i]->onManual = [this] (int id, bool m)  { proc.setNotchManual (id, m); };
+            rows[i]->clearRow();
+            content.addAndMakeVisible (*rows[i]);
         }
     }
 
@@ -131,20 +229,31 @@ public:
         dsp::FeedbackSuppressor::NotchInfo n[kRows];
         const int count = proc.getNotchList (n, kRows);
 
-        for (int i = 0; i < kRows; ++i)
+        bool present[kRows] = {};
+        for (int i = 0; i < count; ++i)
+            if (n[i].slot >= 0 && n[i].slot < kRows) present[n[i].slot] = true;
+
+        // Fixed table: a slot keeps its row forever, so nothing ever jumps.
+        for (int r = 0; r < kRows; ++r)
         {
-            const bool vis = (i < count);
-            rows[i]->setVisible (vis);
-            if (vis) rows[i]->refresh (n[i]);
+            if (rows[r]->isBusy()) continue;
+            if (! present[r]) rows[r]->clearRow();
         }
-        content.setSize (juce::jmax (10, viewport.getWidth() - 12), count * 30);
+        for (int i = 0; i < count; ++i)
+        {
+            if (n[i].slot < 0 || n[i].slot >= kRows) continue;
+            auto& row = rows[n[i].slot];
+            if (! row->isBusy()) row->refresh (n[i]);
+        }
+
+        lastCount_ = count;
         repaint();
     }
 
     void resized() override
     {
         viewport.setBounds (getLocalBounds().withTrimmedTop (28));
-        content.setSize (juce::jmax (10, viewport.getWidth() - 12), content.getHeight());
+        content.setSize (juce::jmax (10, viewport.getWidth() - 12), kRows * 30);
         layoutRows();
     }
 
@@ -161,7 +270,8 @@ public:
                     juce::Justification::centredLeft);
         g.setColour (juce::Colour (kDim));
         g.setFont (juce::FontOptions (9.0f));
-        g.drawText ("Hz · lock", getLocalBounds().removeFromTop (26).reduced (10, 0),
+        g.drawText (juce::String (lastCount_) + "  ·  Hz · lock",
+                    getLocalBounds().removeFromTop (26).reduced (10, 0),
                     juce::Justification::centredRight);
     }
 
@@ -180,6 +290,7 @@ private:
     juce::Component content;
     juce::Viewport viewport;
     std::unique_ptr<NotchRow> rows[kRows];
+    int lastCount_ = 0;
 };
 
 // ===========================================================================
@@ -272,11 +383,16 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     aBbRel = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
                  (apvts, CleanFeedProcessor::ID_BB_RELEASE, bbRel);
 
-    for (auto* b : { &sensBtn, &bbBtn, &listBtn })
+    for (auto* b : { &sensBtn, &bbBtn, &listBtn, &liveBtn, &smartBtn, &capBtn })
     {
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
     }
+    liveBtn.setTooltip ("Live: faster triggers, fixed notches, safety duck. Studio is experimental.");
+    smartBtn.setTooltip ("Experimental detector: isolates the peak and checks the harmonic series");
+    capBtn.setTooltip ("Ring-out: acquire every room mode, fix it, then switch to SHOW");
+    capBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
+    liveBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
     sensBtn.setTooltip ("Soft / hard / static sensitivity");
     bbBtn.setTooltip ("Broadband limiter");
     listBtn.setTooltip ("Show the notch list");
@@ -284,6 +400,13 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     sensBtn.onClick = [this] { sensOpen_ = sensBtn.getToggleState(); updateWindow(); };
     bbBtn.onClick   = [this] { bbOpen_   = bbBtn.getToggleState();   updateWindow(); };
     listBtn.onClick = [this] { listOpen_ = listBtn.getToggleState(); updateWindow(); };
+
+    aLive = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
+                (apvts, CleanFeedProcessor::ID_LIVE, liveBtn);
+    aSmart = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
+                (apvts, CleanFeedProcessor::ID_SMART, smartBtn);
+    aCapture = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
+                (apvts, CleanFeedProcessor::ID_CAPTURE, capBtn);
 
     for (auto* t : { &humButton, &hpButton })
         addAndMakeVisible (*t);
@@ -383,13 +506,19 @@ void CleanFeedEditor::resized()
     area.removeFromTop (8);
 
     // ---- main row: buttons on the left, three knobs on the right --------
-    auto main = area.removeFromTop (140);
+    auto main = area.removeFromTop (150);
     auto left = main.removeFromLeft (110);
-    sensBtn.setBounds (left.removeFromTop (26).reduced (0, 1));
-    left.removeFromTop (4);
-    bbBtn.setBounds   (left.removeFromTop (26).reduced (0, 1));
-    left.removeFromTop (4);
-    listBtn.setBounds (left.removeFromTop (26).reduced (0, 1));
+    sensBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
+    left.removeFromTop (3);
+    bbBtn.setBounds   (left.removeFromTop (22).reduced (0, 1));
+    left.removeFromTop (3);
+    listBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
+    left.removeFromTop (3);
+    liveBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
+    left.removeFromTop (3);
+    smartBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
+    left.removeFromTop (3);
+    capBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
 
     main.removeFromLeft (10);
     const int w = main.getWidth() / 3;
@@ -406,7 +535,7 @@ void CleanFeedEditor::resized()
         auto place = [&] (juce::Slider& s, const char*)
         {
             auto cell = row.removeFromLeft (sw);
-            cell.removeFromLeft (46);            // label gutter
+            cell.removeFromLeft (62);            // label gutter
             s.setBounds (cell.reduced (2, 2));
         };
         place (softThr, "");
@@ -462,13 +591,13 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     if (sensOpen_)
     {
-        const char* names[3] = { "SOFT", "HARD", "STATIC" };
+        const char* names[3] = { "SOFT dB", "HARD dB", "STATIC dB" };
         juce::Slider* sl[3] = { &softThr, &hardThr, &staticThr };
         for (int i = 0; i < 3; ++i)
         {
             g.setColour (juce::Colour (kDim));
             g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
-            g.drawText (names[i], sl[i]->getX() - 46, sl[i]->getY() + 2, 44, 14,
+            g.drawText (names[i], sl[i]->getX() - 60, sl[i]->getY() + 2, 58, 14,
                         juce::Justification::right);
         }
     }
@@ -487,7 +616,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.7.0", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.4", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 
@@ -604,9 +733,13 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
 
     g.setColour (juce::Colour (kDim));
     g.setFont (juce::FontOptions (10.0f));
-    g.drawText (juce::String (nHard) + " HARD   " + juce::String (nStat) + " STATIC   "
-                  + juce::String (nSoft) + " SOFT",
-                (int) panel.getRight() - 250, (int) panel.getY() + 6, 240, 14,
+    const bool capturing = apvts.getRawParameterValue (CleanFeedProcessor::ID_CAPTURE)->load() > 0.5f;
+    juce::String status = juce::String (nHard) + " HARD   " + juce::String (nStat) + " STATIC   "
+                        + juce::String (nSoft) + " SOFT";
+    if (capturing || proc.getCapturedCount() > 0)
+        status = juce::String (proc.getCapturedCount()) + " CAPTURED   |   " + status;
+    g.setColour (capturing ? juce::Colour (kRed) : juce::Colour (kDim));
+    g.drawText (status, (int) panel.getRight() - 330, (int) panel.getY() + 6, 320, 14,
                 juce::Justification::right);
 
     auto plot = juce::Rectangle<float> (panel.getX() + 38.0f, panel.getY() + 26.0f,

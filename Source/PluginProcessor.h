@@ -62,7 +62,9 @@ public:
     { return engine.copyNotchList (out, max); }
     void setNotchFreq   (int id, float f) { engine.setNotchFreq (id, f); }
     void setNotchLocked (int id, bool l)  { engine.setNotchLocked (id, l); }
+    void setNotchManual (int id, bool m)  { engine.setNotchManual (id, m); }
     void lockAllNotches (bool l)          { engine.setLocked (l); }
+    int  getCapturedCount() const         { return engine.getCapturedCount(); }
 
     float getActivity()      const noexcept { return activity_.load(); }
     float getInputLevel()    const noexcept { return inputLevel_.load(); }
@@ -81,6 +83,9 @@ public:
     static constexpr const char* ID_OUTPUT      = "output";
     static constexpr const char* ID_HUM50       = "hum50";
     static constexpr const char* ID_LOCK        = "lock";
+    static constexpr const char* ID_LIVE        = "live";
+    static constexpr const char* ID_SMART       = "smart";
+    static constexpr const char* ID_CAPTURE     = "capture";
     static constexpr const char* ID_HP          = "highpass";
     static constexpr const char* ID_MODE        = "mode";
     static constexpr const char* ID_BYPASS      = "bypass";

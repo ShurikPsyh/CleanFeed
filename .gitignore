@@ -1,3 +1,7 @@
+# local test material (third-party audio, not for redistribution)
+test-audio/*
+!test-audio/README.md
+
 # build artefacts
 Build/
 Build-*/

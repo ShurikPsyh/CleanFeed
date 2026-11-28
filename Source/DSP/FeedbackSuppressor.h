@@ -192,8 +192,10 @@ public:
     {
         int   id     = 0;
         int   type   = 0;      // 0 = hard, 1 = static, 2 = soft
+        int   slot   = 0;      // 0..11 hard, 12..23 static, 24..31 soft
         float freq   = 0.0f;
         bool  locked = false;
+        bool  manual = false;
     };
 
     // Snapshot, sorted hard → static → soft, each by frequency.
@@ -208,7 +210,7 @@ public:
 
     static constexpr int kMaxNotches  = 24;
     static constexpr int kSoftNotches = 8;
-    static constexpr int kFftOrder    = 11;          // 2048
+    static constexpr int kFftOrder    = 12;          // 4096
     static constexpr int kFftSize     = 1 << kFftOrder;
     static constexpr int kHop         = 64;          // 1.3 ms @ 48k
     static constexpr int kMaxChannels = 8;
@@ -216,6 +218,7 @@ public:
     static constexpr int kMaintainEvery = 16;
     static constexpr int kHardThresholdFrames = 4;    // soft→hard cascade
     static constexpr float kMinNotchHz = 95.0f;       // ignore sub-bass
+    static constexpr float kIsolationDb = 15.0f;      // a howl stands this far above its neighbours
     static constexpr int kHardSlots   = 12;           // slots 0..11  → hard notches
     static constexpr int kStaticSlots = 12;           // slots 12..23 → static notches
     static constexpr int kSpecBins = 64;              // display spectrum
@@ -248,7 +251,11 @@ public:
         mag_.assign (kNumBins, 0.0f);
         prevMag_.assign (kNumBins, 0.0f);
         smooth_.assign (kNumBins, 0.0f);
+        slowMag_.assign (kNumBins, 0.0f);
+        slowestMag_.assign (kNumBins, 0.0f);
+        medianBuf_.assign ((size_t) (kNumBins / 4 + 1), 0.0f);
         peakAge_.assign (kNumBins, 0);
+        riseAge_.assign (kNumBins, 0);
 
         for (auto& n : notches_) n = NotchFilter {};
 
@@ -272,6 +279,8 @@ public:
         for (auto& l : limiterState_) l = LimiterState {};
         std::fill (prevMag_.begin(), prevMag_.end(), 0.0f);
         std::fill (peakAge_.begin(), peakAge_.end(), 0);
+        std::fill (riseAge_.begin(), riseAge_.end(), 0);
+        for (int b = 0; b < kHumpBands; ++b) { humpEnergy_[b] = 0.0f; humpAge_[b] = 0; }
         activeCount_ = 0;
         activity_ = 0.0f;
         lastFeedbackFrame_ = -1000000;
@@ -300,7 +309,22 @@ public:
     void setLocked (bool on) { pushUi (UiCmd { CmdLockAll, 0, 0.0f, on ? 1 : 0 }); }
     void setNotchFreq   (int id, float f) { pushUi (UiCmd { CmdSetFreq, id, f, 0 }); }
     void setNotchLocked (int id, bool l)  { pushUi (UiCmd { CmdSetLock, id, 0.0f, l ? 1 : 0 }); }
+    void setNotchManual (int id, bool m)  { pushUi (UiCmd { CmdSetManual, id, 0.0f, m ? 1 : 0 }); }
     void setHighPass (bool on) { hpOn_ = on; }
+    void setLiveMode (bool on) { live_ = on; }
+    void setSmartDetector (bool on) { smart_ = on; }
+    void setCapture (bool on)
+    {
+        if (on == capturing_) return;
+        capturing_ = on;
+        if (on) capturedCount_ = 0;
+        else
+        {
+            for (auto& n : notches_) if (n.active) n.locked = true;
+            for (auto& n : soft_)    if (n.active) n.locked = true;
+        }
+    }
+    int getCapturedCount() const noexcept { return capturedCount_; }
     float getAutoGainDb() const noexcept { return autoGainDb_; }
 
     int   getActiveNotches() const noexcept { return activeCount_; }
@@ -543,7 +567,7 @@ private:
     // ---------------------------------------------------------------------
 
     // --- UI commands: message thread → audio thread ----------------------
-    enum UiCmdKind : int { CmdSetFreq, CmdSetLock, CmdLockAll };
+    enum UiCmdKind : int { CmdSetFreq, CmdSetLock, CmdSetManual, CmdLockAll };
     struct UiCmd { int kind = 0; int id = 0; float f = 0.0f; int flag = 0; };
 
     static constexpr int kUiCmdMax = 64;
@@ -583,8 +607,8 @@ private:
 
         if (c.kind == CmdSetFreq)
         {
-            if (nt != nullptr) { nt->freq = f; nt->target = f; }
-            if (sn != nullptr) { sn->freq = f; sn->target = f; }
+            if (nt != nullptr) { nt->freq = f; nt->target = f; nt->manual = true; }
+            if (sn != nullptr) { sn->freq = f; sn->target = f; sn->manual = true; }
             recomputeNotchCoeffs();
             recomputeSoftCoeffs();
         }
@@ -592,6 +616,11 @@ private:
         {
             if (nt != nullptr) nt->locked = (c.flag != 0);
             if (sn != nullptr) sn->locked = (c.flag != 0);
+        }
+        else if (c.kind == CmdSetManual)
+        {
+            if (nt != nullptr) nt->manual = (c.flag != 0);
+            if (sn != nullptr) sn->manual = (c.flag != 0);
         }
     }
 
@@ -605,17 +634,13 @@ private:
         int n = 0;
         for (int i = 0; i < kMaxNotches; ++i)
             if (notches_[i].active)
-                tmp[n++] = NotchInfo { notches_[i].id, notches_[i].isStatic ? 1 : 0,
-                                       notches_[i].freq, notches_[i].locked };
+                tmp[n++] = NotchInfo { notches_[i].id, notches_[i].isStatic ? 1 : 0, i,
+                                       notches_[i].freq, notches_[i].locked,
+                                       notches_[i].manual };
         for (int i = 0; i < kSoftNotches; ++i)
             if (soft_[i].active)
-                tmp[n++] = NotchInfo { soft_[i].id, 2, soft_[i].freq, soft_[i].locked };
-
-        std::sort (tmp, tmp + n, [] (const NotchInfo& a, const NotchInfo& b)
-        {
-            if (a.type != b.type) return a.type < b.type;
-            return a.freq < b.freq;
-        });
+                tmp[n++] = NotchInfo { soft_[i].id, 2, kMaxNotches + i,
+                                       soft_[i].freq, soft_[i].locked, soft_[i].manual };
 
         std::unique_lock<std::mutex> lk (snapMutex_, std::try_to_lock);
         if (! lk.owns_lock()) return;
@@ -636,6 +661,9 @@ private:
         bool  promoted = false;     // already handed over to the static tier
         int   id       = 0;         // stable identity for the UI
         bool  locked   = false;     // frozen: no release, no auto move
+        bool  manual   = false;     // frequency was set by the user
+        bool  wasIsolated = false;  // the peak that created it was a lone howl
+        float prominence  = 0.0f;   // peak strength when it was tracked
     };
 
     struct NotchFilter
@@ -663,6 +691,7 @@ private:
         float prominence = 0.0f;
         int   id         = 0;         // stable identity for the UI
         bool  locked     = false;     // frozen: no refresh, release or deepening
+        bool  manual     = false;     // frequency was set by the user
     };
 
     struct LimiterState
@@ -686,6 +715,13 @@ private:
         float armFreq = 0.0f;   // frequency prepared by the soft stage
         bool  cascade = false;
         bool  escalated = false; // real evidence (grow/loud/cascade), not just persistence
+        float g1 = 0.0f;         // dB above the ~80 ms history
+        float g2 = 0.0f;         // dB above the ~300 ms history
+        float accel = 0.0f;      // g1 - g2: acceleration of the rise
+        float dominance = 0.0f;  // dB above the spectral median
+        int   riseAge   = 0;     // frames of sustained rise
+        float isolation = 0.0f;  // dB above the nearest *other peak* (one octave)
+        bool  isolated = false;  // a howl sits alone; musical partials do not
     };
 
     static float clamp01 (float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -715,6 +751,15 @@ private:
     float  trimDb_      = 0.0f;
     bool   hum50_       = false;
     bool   hpOn_        = false;
+    bool   live_        = false;   // Live profile: fast, fixing, with safety duck
+    bool   smart_       = false;   // experimental isolation/comb detector
+    bool   capturing_   = false;   // ring-out phase: acquire and fix every mode
+    int    capturedCount_ = 0;
+
+    // broad-hump detector: 1/6-octave bands, 95 Hz … 8 kHz
+    static constexpr int kHumpBands = 37;
+    float  humpEnergy_[kHumpBands] {};
+    unsigned short humpAge_[kHumpBands] {};
     BiquadCoeffs hpCoeffs_[2] {};
     BiquadCoeffs humCoeffs_ {};
     float  humMix_      = 0.0f;
@@ -724,8 +769,9 @@ private:
 
     // --- analysis ---------------------------------------------------------
     RealFFT fft_;
-    std::vector<float> ring_, window_, frame_, mag_, prevMag_, smooth_;
+    std::vector<float> ring_, window_, frame_, mag_, prevMag_, smooth_, slowMag_, slowestMag_, medianBuf_;
     std::vector<unsigned short> peakAge_;
+    std::vector<unsigned short> riseAge_;
     int writeIdx_ = 0;
     int hopCount_ = 0;
     float windowNorm_ = 1.0f;
@@ -767,9 +813,15 @@ private:
     bool  softEnabled()       const { return softThrDb_ < 23.5f; }
 
     // 95–500 Hz: 25 % less sensitive (mud/rumble), 2–18 kHz: 30 % more.
-    static float bandScale (float f) noexcept
+    float bandScale (float f) const noexcept
     {
-        if (f >= 95.0f && f < 500.0f)   return 1.25f;
+        // Live monitors live on low room modes, so LIVE must not be deaf there.
+        if (live_)
+        {
+            if (f >= 95.0f && f < 500.0f) return 0.90f;
+            return 1.0f;
+        }
+        if (f >= 95.0f && f < 500.0f)      return 1.25f;
         if (f >= 2000.0f && f <= 18000.0f) return 0.70f;
         return 1.0f;
     }
@@ -806,7 +858,8 @@ private:
 
     void updateBBDuckTarget()
     {
-        if (mode_ == Notch) { bbDuckTargetDb_ = 0.0f; return; }
+        const bool duckAllowed = (mode_ == Broadband) || (live_ && ! capturing_);
+        if (mode_ == Notch || ! duckAllowed) { bbDuckTargetDb_ = 0.0f; return; }
         const long holdFrames = (long) (0.9 * fs_ / kHop);
         const bool present = (frameCount_ - lastFeedbackFrame_) < holdFrames;
         bbDuckTargetDb_ = present ? -broadbandAmountDb() : 0.0f;
@@ -822,6 +875,83 @@ private:
         };
         bbAttackCoef_  = coef (bbAttackMs_,  fs_);
         bbReleaseCoef_ = coef (bbReleaseMs_, fs_);
+    }
+
+    // --- isolation / harmonic comb ---------------------------------------
+    float peakLevelNear (float freq, float relTol) const
+    {
+        const int k0 = (int) std::lround (freq / binHz_);
+        const int span = std::max (1, (int) std::lround ((float) k0 * relTol));
+        float best = 0.0f;
+        for (int k = std::max (2, k0 - span); k <= std::min (kNumBins - 3, k0 + span); ++k)
+            if (mag_[(size_t) k] > mag_[(size_t) (k - 1)]
+                && mag_[(size_t) k] >= mag_[(size_t) (k + 1)])
+                best = std::max (best, mag_[(size_t) k]);
+        return best;
+    }
+
+    bool hasPeakNear (float freq, float relTol, float refMag, float minRel) const
+    {
+        const int k0 = (int) std::lround (freq / binHz_);
+        const int span = std::max (1, (int) std::lround ((float) k0 * relTol));
+        for (int k = std::max (2, k0 - span); k <= std::min (kNumBins - 3, k0 + span); ++k)
+            if (mag_[(size_t) k] >= refMag * minRel
+                && mag_[(size_t) k] > mag_[(size_t) (k - 1)]
+                && mag_[(size_t) k] >= mag_[(size_t) (k + 1)])
+                return true;
+        return false;
+    }
+
+    // How far a peak stands above the nearest *other peak* within a third of
+    // an octave. A feedback mode is alone; a musical partial has neighbours.
+    float isolationDb (float freq, float m) const
+    {
+        const int k0 = (int) std::lround (freq / binHz_);
+        // One octave either way: harmonics of a musical note live here, a
+        // feedback mode has nothing but the noise floor around it.
+        const int lo = std::max (2, k0 / 2);
+        const int hi = std::min (kNumBins - 3, k0 * 2);
+        float neigh = 0.0f;
+        for (int k = lo; k <= hi; ++k)
+        {
+            if (std::abs (k - k0) <= 2) continue;
+            if (mag_[(size_t) k] > mag_[(size_t) (k - 1)]
+                && mag_[(size_t) k] >= mag_[(size_t) (k + 1)])
+                neigh = std::max (neigh, mag_[(size_t) k]);
+        }
+        return 20.0f * std::log10 (std::max (m, 1.0e-9f) / std::max (neigh, 1.0e-9f));
+    }
+
+    // Does this peak belong to a harmonic series (upward or as an overtone of
+    // a lower fundamental)? Three or more members count as musical content.
+    bool harmonicSeries (float freq, float m, int& members) const
+    {
+        members = 1;
+        for (int h = 2; h <= 12; ++h)
+        {
+            const float fh = freq * (float) h;
+            if (fh > 16000.0f) break;
+            if (hasPeakNear (fh, 0.02f, m, 0.06f)) ++members;
+        }
+        if (members >= 3) return true;
+
+        for (int d = 2; d <= 4; ++d)
+        {
+            const float fd = freq / (float) d;
+            if (fd < 60.0f) break;
+            const float md = peakLevelNear (fd, 0.02f);
+            if (md < m * 0.5f) continue;
+
+            int sub = 0;
+            for (int h = 1; h <= 12; ++h)
+            {
+                const float fh = fd * (float) h;
+                if (fh > 16000.0f) break;
+                if (hasPeakNear (fh, 0.02f, md, 0.25f)) ++sub;
+            }
+            if (sub >= 3) return true;
+        }
+        return false;
     }
 
     // --- peak helpers -----------------------------------------------------
@@ -927,12 +1057,33 @@ private:
             smooth_[(size_t) k] = mn;
         }
 
+        // Long memory of each bin (~120 ms): a feedback mode rises far above
+        // its own recent past, while a musical note is steady after its attack.
+        for (int k = 0; k < kNumBins; ++k)
+        {
+            slowMag_[(size_t) k]    += 0.0080f * (mag_[(size_t) k] - slowMag_[(size_t) k]);   // ~80 ms
+            slowestMag_[(size_t) k] += 0.0044f * (mag_[(size_t) k] - slowestMag_[(size_t) k]); // ~300 ms
+        }
+
+        // Median of the spectrum: how much this peak dominates the whole mix.
+        int nb = 0;
+        for (int k = 2; k < kNumBins - 2; k += 4) medianBuf_[(size_t) nb++] = mag_[(size_t) k];
+        float medianMag = 1.0e-6f;
+        if (nb > 8)
+        {
+            std::nth_element (medianBuf_.begin(), medianBuf_.begin() + nb / 2, medianBuf_.begin() + nb);
+            medianMag = std::max (medianBuf_[(size_t) (nb / 2)], 1.0e-9f);
+        }
+
         const float floorMag = 3.0e-5f;
         for (int k = 2; k < kNumBins - 2; ++k)
         {
             const float m = mag_[(size_t) k];
-            bool isPeak = (m >= floorMag && m >= levelGate_)
-                       && m > mag_[(size_t) (k - 1)] && m > mag_[(size_t) (k + 1)];
+            const bool strictPeak = m > mag_[(size_t) (k - 1)] && m > mag_[(size_t) (k + 1)];
+            const bool plateau    = capturing_
+                                 && m >= mag_[(size_t) (k - 1)] && m >= mag_[(size_t) (k + 1)]
+                                 && (m > mag_[(size_t) (k - 1)] || m > mag_[(size_t) (k + 1)]);
+            bool isPeak = (m >= floorMag && m >= levelGate_) && (strictPeak || plateau);
 
             if (isPeak)
             {
@@ -941,10 +1092,17 @@ private:
                     peakAge_[(size_t) k] = (unsigned short) std::min (60000, (int) peakAge_[(size_t) k] + 1);
                 else
                     peakAge_[(size_t) k] = 0;
+
+                const float slowDb = 20.0f * std::log10 (std::max (m, 1.0e-9f)
+                                                         / std::max (slowMag_[(size_t) k], 1.0e-9f));
+                riseAge_[(size_t) k] = (slowDb > 10.0f)
+                    ? (unsigned short) std::min (60000, (int) riseAge_[(size_t) k] + 1) : 0;
+
             }
             else
             {
                 peakAge_[(size_t) k] = 0;
+                riseAge_[(size_t) k] = 0;
             }
         }
 
@@ -957,8 +1115,11 @@ private:
             const float m = mag_[(size_t) k];
             if (m < floorMag || m < levelGate_) continue;
 
-            if (! (m > mag_[(size_t) (k - 1)] && m > mag_[(size_t) (k + 1)]))
-                continue;
+            const bool strictPeak = m > mag_[(size_t) (k - 1)] && m > mag_[(size_t) (k + 1)];
+            const bool plateau    = capturing_
+                                 && m >= mag_[(size_t) (k - 1)] && m >= mag_[(size_t) (k + 1)]
+                                 && (m > mag_[(size_t) (k - 1)] || m > mag_[(size_t) (k + 1)]);
+            if (! strictPeak && ! plateau) continue;
 
             const float base = std::max (smooth_[(size_t) k], 1.0e-9f);
             const float prominence = 20.0f * std::log10 (m / base);
@@ -985,8 +1146,18 @@ private:
             if (pos >= kMaxCandidates) continue;
             for (int j = std::min (numCand, kMaxCandidates - 1); j > pos; --j)
                 cand[j] = cand[j - 1];
-            cand[pos] = Candidate { freq, prominence, growth, m,
-                                    estimateQ (k), (int) peakAge_[(size_t) k], k };
+            Candidate cc { freq, prominence, growth, m,
+                           estimateQ (k), (int) peakAge_[(size_t) k], k };
+            cc.isolation  = isolationDb (freq, m);
+            cc.isolated   = cc.isolation >= kIsolationDb;
+            const float fastAvg = std::max (slowMag_[(size_t) k],    1.0e-9f);
+            const float slowAvg = std::max (slowestMag_[(size_t) k], 1.0e-9f);
+            cc.riseAge = riseAge_[(size_t) k];
+            cc.g1 = 20.0f * std::log10 (std::max (m, 1.0e-9f) / fastAvg);
+            cc.g2 = 20.0f * std::log10 (fastAvg / slowAvg);
+            cc.accel = cc.g1 - cc.g2;
+            cc.dominance = 20.0f * std::log10 (std::max (m, 1.0e-9f) / medianMag);
+            cand[pos] = cc;
             numCand = std::min (numCand + 1, kMaxCandidates);
         }
 
@@ -997,9 +1168,11 @@ private:
         // sometimes mis-classified harmonic content.
 
         // Remember musical fundamentals so their overtones are protected too.
-        for (int i = 0; i < numCand; ++i)
+        for (int i = 0; i < numCand && ! capturing_; ++i)
         {
-            if (! hasHarmonics (cand[i].freq)) continue;
+            int cm = 0;
+            if (! hasHarmonics (cand[i].freq)
+                && ! harmonicSeries (cand[i].freq, cand[i].level, cm)) continue;
             int slot = -1;
             for (int m = 0; m < 6; ++m)
                 if (musical_[m].used
@@ -1019,7 +1192,7 @@ private:
                 if (! m.used) continue;
                 const float ratio = freq / std::max (m.freq, 1.0f);
                 const int k = (int) std::lround (ratio);
-                if (k >= 1 && k <= 8 && std::abs (ratio / (float) k - 1.0f) < 0.03f)
+                if (k >= 1 && k <= 24 && std::abs (ratio / (float) k - 1.0f) < 0.025f)
                     return true;
             }
             return false;
@@ -1030,15 +1203,31 @@ private:
         int numConfirmed = 0;
         for (int i = 0; i < numCand; ++i)
         {
-            if (explainedByMusical (cand[i].freq)) continue;
-            const bool musical = hasHarmonics (cand[i].freq);
-            const bool growing    = ! musical && cand[i].growth > 1.5f && cand[i].age >= 24;
-            const bool veryLoud   = ! musical && cand[i].level > 0.25f && cand[i].age >= 2;
-            const bool urgent     = ! musical && cand[i].level > 0.50f && cand[i].age >= 1;
+            if (! capturing_ && explainedByMusical (cand[i].freq)) continue;
+            int combMembers = 0;
+            const bool smartActive = smart_ && ! capturing_;
+            const bool musical = smartActive
+                && (hasHarmonics (cand[i].freq)
+                    || harmonicSeries (cand[i].freq, cand[i].level, combMembers));
+            // A peak climbing fast above its own history is a howl even if it
+            // happens to land on a musical partial.
+            // ~80 ms of sustained climb above the peak's own history.
+            const bool expGrow    = cand[i].riseAge >= 60
+                                 && cand[i].prominence > 12.0f;
+
+            // A lone, growing peak is the real signature of a feedback mode.
+            const float isoNeed = live_ ? 8.0f : kIsolationDb;
+            const bool  isolated = ! smartActive || (cand[i].isolation >= isoNeed);
+            const bool  lone      = isolated && (! musical || expGrow);
+            const bool growing    = lone && cand[i].growth > 1.5f && cand[i].age >= 24;
+            const float loudGate  = live_ ? 0.08f : 0.25f;
+            const bool veryLoud   = (live_ || lone) && cand[i].level > loudGate && cand[i].age >= 2;
+            const float urgentGate = live_ ? 0.20f : 0.50f;
+            const bool urgent     = (live_ || lone) && cand[i].level > urgentGate && cand[i].age >= 1;
             // Independent of the soft tier: a peak that simply stays there.
-            const bool sustained  = ! musical
-                                 && cand[i].age >= (int) (0.05 * fs_ / kHop);
-            const bool persistent = isSeenBefore (cand[i].freq);
+            const int sustainedFrames = live_ ? (int) (0.03 * fs_ / kHop)
+                                              : (int) (0.10 * fs_ / kHop);
+            const bool sustained  = lone && cand[i].age >= sustainedFrames;
             // Soft notches are holding it down but the peak is still loud:
             // escalate to a hard notch. Music (quiet peaks) never gets here.
             const int softIdx = softOverflowIndex (cand[i].freq);
@@ -1048,7 +1237,7 @@ private:
                               && (soft_[softIdx].lock >= (int) softCascadeFrames())
                               && (cand[i].prominence >= thresholdFor (cand[i].freq, hardThresholdDb()))
                               && (cand[i].level > 0.005f)
-                              && ! musical;
+                              && lone;
 
             cand[i].escalated = growing || veryLoud || urgent || cascade;
 
@@ -1059,12 +1248,15 @@ private:
                 // so its frequency is more accurate than a single-frame estimate.
                 cand[i].armFreq = soft_[softIdx].freq;
             }
-            if (growing || veryLoud || urgent || sustained || persistent || cascade)
+            if (growing || veryLoud || urgent || sustained || cascade || expGrow)
                 confirmed[numConfirmed++] = cand[i];
         }
 
         if (numConfirmed > 0)
             lastFeedbackFrame_ = frameCount_;
+
+        if (capturing_)
+            detectBroadHumps();
 
         // ---- notch allocation --------------------------------------------
         bool matched[kMaxNotches] = {};
@@ -1098,6 +1290,7 @@ private:
                     if (freeHard >= 0)
                     {
                         notches_[freeHard] = notches_[best];
+                        notches_[freeHard].isStatic = false;   // it lives in a hard slot now
                         notches_[freeHard].depthLimit = 1.0f;
                         notches_[freeHard].depthFactor = std::min (1.0f, notches_[freeHard].depthFactor + 0.3f);
                         notches_[best] = NotchFilter {};
@@ -1138,7 +1331,7 @@ private:
             // A peak just outside an existing notch is the loop escaping through
             // the notch skirt. Grow that notch to cover both instead of adding a
             // second one — otherwise the two would chase each other forever.
-            if (best >= 0 && bestDist < 0.12f)
+            if (best >= 0 && bestDist < 0.12f && ! notches_[best].manual)
             {
                 // Only a peak right next to the notch may widen it. The centre
                 // never moves: a placed notch is fixed.
@@ -1162,11 +1355,25 @@ private:
 
             if (slot < 0)
             {
+                // Overflow only in Live, or when the hard bank is frozen — a
+                // fully fixed bank still needs room for something new, while
+                // Studio must not pile notches into the static slots.
+                bool frozen = false;
+                for (int n = 0; n < kHardSlots; ++n)
+                    if (notches_[n].active && notches_[n].locked) { frozen = true; break; }
+
+                if (live_ || frozen)
+                    for (int n = kHardSlots; n < kMaxNotches; ++n)
+                        if (! notches_[n].active) { slot = n; break; }
+            }
+
+            if (slot < 0)
+            {
                 // Steal the weakest *unlocked* hard notch; frozen ones are safe.
                 int weakest = -1;
                 for (int n = 0; n < kHardSlots; ++n)
                 {
-                    if (notches_[n].locked) continue;
+                    if (notches_[n].locked || notches_[n].manual) continue;
                     if (weakest < 0 || notches_[n].prominence < notches_[weakest].prominence)
                         weakest = n;
                 }
@@ -1183,17 +1390,17 @@ private:
             nt.isStatic   = (slot >= kHardSlots);
             nt.active     = true;
             if (nt.id == 0) nt.id = nextId_++;
-            nt.locked     = false;
+            nt.locked     = false;          // movable while capturing, locked on exit
+            nt.manual     = false;
             nt.freq       = fNew;
             nt.target     = fNew;
-            nt.q          = defaultQ (fNew);
+            nt.q          = capturing_ ? std::min (10.0f, defaultQ (fNew)) : defaultQ (fNew);
             nt.qTarget    = nt.q;
             nt.lock         = 0;
             nt.refMag       = confirmed[i].level;
             nt.peakMax      = confirmed[i].level;
             nt.firstSeen    = frameCount_;
-            nt.fromFeedback = (confirmed[i].level > 0.25f)
-                           || (confirmed[i].growth > 1.5f && confirmed[i].age >= 24);
+            nt.fromFeedback = true;   // it passed the evidence gate
             nt.depthLimit   = nt.isStatic ? kStaticDepthFactor : 1.0f;
             nt.depthFactor  = nt.depthLimit * 0.45f;   // start shallow
             nt.depthScale   = 0.0f;      // ramp in over ~50 ms
@@ -1221,12 +1428,79 @@ private:
 
     // Re-centre active notches on the strongest nearby peak, tighten Q, and
     // fade notches that are no longer needed.
+    // Broad room humps: bands that sit above their neighbours for a while.
+    // Used only while capturing, where a wrong notch costs nothing.
+    void detectBroadHumps()
+    {
+        auto bandHz = [] (int b) { return 95.0f * std::pow (2.0f, (float) b / 6.0f); };
+
+        for (int b = 0; b < kHumpBands; ++b)
+        {
+            const int k0 = (int) std::lround (bandHz (b) / binHz_);
+            const int k1 = (int) std::lround (bandHz (b + 1) / binHz_);
+            float sum = 0.0f; int cnt = 0;
+            for (int k = std::max (2, k0); k <= std::min (kNumBins - 3, k1); ++k) { sum += mag_[(size_t) k]; ++cnt; }
+            const float e = cnt > 0 ? sum / (float) cnt : 0.0f;
+            humpEnergy_[b] += 0.05f * (e - humpEnergy_[b]);
+        }
+
+        for (int b = 0; b < kHumpBands; ++b)
+        {
+            float nb = 0.0f; int n = 0;
+            for (int j = b - 7; j <= b + 7; ++j)
+            {
+                if (j < 0 || j >= kHumpBands || std::abs (j - b) <= 2) continue;
+                nb += humpEnergy_[j]; ++n;
+            }
+            if (n == 0) continue;
+            nb /= (float) n;
+            const float excess = 20.0f * std::log10 (std::max (humpEnergy_[b], 1.0e-9f)
+                                                     / std::max (nb, 1.0e-9f));
+            const bool hot = excess > 9.0f && humpEnergy_[b] > levelGate_ * 4.0f;
+            humpAge_[b] = hot ? (unsigned short) std::min (60000, (int) humpAge_[b] + 1) : 0;
+        }
+
+        const int need = (int) (1.5 * fs_ / kHop);
+        for (int b = 0; b < kHumpBands; ++b)
+        {
+            if (humpAge_[b] < need) continue;
+
+            const float f = 95.0f * std::pow (2.0f, ((float) b + 0.5f) / 6.0f);
+            if (f < kMinNotchHz || f > 8000.0f) continue;
+
+            bool covered = false;
+            for (auto& n : notches_)
+                if (n.active && std::abs (std::log2 (f / std::max (n.freq, 1.0f))) < 0.06f)
+                { covered = true; break; }
+            if (covered) continue;
+
+            int slot = -1;
+            for (int n = 0; n < kMaxNotches; ++n) if (! notches_[n].active) { slot = n; break; }
+            if (slot < 0) continue;
+
+            NotchFilter& nt = notches_[slot];
+            nt = NotchFilter {};
+            nt.active       = true;
+            nt.id           = nextId_++;
+            nt.freq         = nt.target = f;
+            nt.q            = nt.qTarget = 4.5f;   // broad hump → broad notch
+            nt.depthLimit   = 1.0f;
+            nt.depthFactor  = 0.9f;
+            nt.depthTarget  = 1.0f;
+            nt.fromFeedback = true;
+            nt.firstSeen    = frameCount_;
+            nt.locked       = false;
+            ++capturedCount_;
+            humpAge_[b] = 0;
+        }
+    }
+
     void maintainNotches()
     {
         for (int n = 0; n < kMaxNotches; ++n)
         {
             NotchFilter& nt = notches_[n];
-            if (! nt.active || nt.locked) continue;
+            if (! nt.active || nt.locked || nt.manual) continue;
 
             const int lo = std::max (2, (int) (nt.freq * 0.94f / binHz_));
             const int hi = std::min (kNumBins - 3, (int) (nt.freq * 1.06f / binHz_));
@@ -1330,7 +1604,10 @@ private:
                 const float d = std::abs (std::log2 (notches_[i].freq
                                                      / std::max (notches_[j].freq, 1.0f)));
                 const bool sameTier = (i < kHardSlots) == (j < kHardSlots);
-                if (sameTier && d < 0.06f)
+                const bool pinned   = notches_[i].manual || notches_[j].manual
+                                   || notches_[i].locked || notches_[j].locked;
+                // Manual notches must stack, not disappear into each other.
+                if (sameTier && ! pinned && d < 0.06f)
                 {
                     if (notches_[i].prominence >= notches_[j].prominence)
                         notches_[j] = NotchFilter {};
@@ -1403,7 +1680,15 @@ private:
 
             // A musical tone (voice, instrument) is never notched by the soft
             // tier either — this is what keeps a sustained note intact.
-            if (hasHarmonics (cand[i].freq))
+            const bool smartActive = smart_ && ! capturing_;
+            const float isoNeed = live_ ? 8.0f : kIsolationDb;
+
+            int sm = 0;
+            if ((smartActive && (hasHarmonics (cand[i].freq)
+                                 || harmonicSeries (cand[i].freq, cand[i].level, sm)
+                                 || cand[i].isolation < isoNeed))
+                || cand[i].age < 8                       // ignore transients
+                || cand[i].prominence < thresholdFor (cand[i].freq, softThresholdDb()))
             {
                 used[best] = false;
                 continue;
@@ -1415,6 +1700,8 @@ private:
                 sn.active = true;
                 sn.q = 5.0f;
                 sn.id = nextId_++;
+                sn.wasIsolated = cand[i].isolated;
+                sn.prominence  = cand[i].prominence;
 
                 // If the same hum returns after the soft notch released, carry
                 // its accumulated persistence over instead of restarting.
@@ -1423,7 +1710,8 @@ private:
                     { sn.lock = m.lock; m.used = false; break; }
             }
 
-            if (! sn.locked) sn.target = cand[i].freq;
+            if (! sn.locked && ! sn.manual) sn.target = cand[i].freq;
+            sn.prominence = cand[i].prominence;
             sn.lastSeen = frameCount_;
             sn.level    = cand[i].level;
             sn.depth    = 1.0f;                        // 0 ms attack
@@ -1469,7 +1757,9 @@ private:
                         && std::abs (std::log2 (sn.freq / std::max (e.freq, 1.0f))) < 0.09f)
                     { repeat = true; break; }
 
-                if (repeat && ! sn.promoted)
+                // Static notches belong to Live mode; Studio keeps none.
+                if (live_ && repeat && ! sn.promoted && sn.wasIsolated
+                    && sn.prominence >= thresholdFor (sn.freq, staticThresholdDb()))
                 {
                     sn.promoted = true;
                     placeStaticNotch (sn.freq, sn.level);
@@ -1611,6 +1901,7 @@ private:
         nt.active       = true;
         if (nt.id == 0) nt.id = nextId_++;
         nt.locked       = false;
+        nt.manual       = false;
         nt.freq         = freq;
         nt.target       = freq;
         nt.q            = defaultQ (freq);
@@ -1673,7 +1964,7 @@ private:
         for (int n = 0; n < kMaxNotches; ++n)
         {
             NotchFilter& nt = notches_[n];
-            if (! nt.active || nt.locked) continue;
+            if (! nt.active || nt.locked || nt.manual) continue;
 
             nt.freq += 0.35f * (nt.target - nt.freq);
             nt.q    += 0.30f * (nt.qTarget - nt.q);
