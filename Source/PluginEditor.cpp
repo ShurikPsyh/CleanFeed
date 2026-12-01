@@ -335,10 +335,20 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     configureFader (softThr);
     configureFader (hardThr);
     configureFader (staticThr);
-    softThr.setRange (2.0, 24.0, 0.1);
-    hardThr.setRange (0.0, 16.0, 0.1);
-    staticThr.setRange (0.0, 16.0, 0.1);
-    for (auto* s : { &softThr, &hardThr, &staticThr }) s->setTextValueSuffix (" dB");
+    configureFader (fastThr);
+    for (auto* s : { &softThr, &hardThr, &staticThr, &fastThr })
+    {
+        s->setRange (0.0, 30.0, 0.1);
+        s->textFromValueFunction = [] (double v)
+        {
+            return v >= 29.5 ? juce::String ("OFF") : juce::String (v, 1) + " dB";
+        };
+        s->valueFromTextFunction = [] (const juce::String& t)
+        {
+            if (t.containsIgnoreCase ("off")) return 30.0;
+            return t.getDoubleValue();
+        };
+    }
     softThr.setTooltip   ("Soft tier: prominence threshold in dB - lower = more sensitive");
     hardThr.setTooltip   ("Hard tier: prominence threshold in dB - lower = more sensitive");
     staticThr.setTooltip ("Static tier: prominence threshold in dB - lower = more sensitive");
@@ -354,7 +364,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
 
     for (auto* k : { &depth, &hold, &output })
         addAndMakeVisible (*k);
-    for (auto* k : { &softThr, &hardThr, &staticThr })
+    for (auto* k : { &softThr, &hardThr, &staticThr, &fastThr })
     {
         addChildComponent (*k);
         k->setVisible (false);
@@ -377,6 +387,8 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
                  (apvts, CleanFeedProcessor::ID_HARD_THR, hardThr);
     aStatic = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
                  (apvts, CleanFeedProcessor::ID_STATIC_THR, staticThr);
+    aFast   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_FAST_THR, fastThr);
     aBbThr = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
                  (apvts, CleanFeedProcessor::ID_BB_THR, bbThr);
     aBbAtk = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
@@ -477,6 +489,7 @@ void CleanFeedEditor::updateWindow()
     softThr.setVisible (sensOpen_);
     hardThr.setVisible (sensOpen_);
     staticThr.setVisible (sensOpen_);
+    fastThr.setVisible (sensOpen_);
     bbThr.setVisible (bbOpen_);
     bbAtk.setVisible (bbOpen_);
     bbRel.setVisible (bbOpen_);
@@ -532,16 +545,17 @@ void CleanFeedEditor::resized()
     {
         area.removeFromTop (4);
         auto row = area.removeFromTop (30);
-        const int sw = row.getWidth() / 3;
+        const int sw = row.getWidth() / 4;
         auto place = [&] (juce::Slider& s, const char*)
         {
             auto cell = row.removeFromLeft (sw);
-            cell.removeFromLeft (62);            // label gutter
+            cell.removeFromLeft (56);            // label gutter
             s.setBounds (cell.reduced (2, 2));
         };
         place (softThr, "");
         place (hardThr, "");
         place (staticThr, "");
+        place (fastThr, "");
     }
 
     // ---- broadband limiter panel ----------------------------------------
@@ -592,13 +606,13 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     if (sensOpen_)
     {
-        const char* names[3] = { "SOFT dB", "HARD dB", "STATIC dB" };
-        juce::Slider* sl[3] = { &softThr, &hardThr, &staticThr };
-        for (int i = 0; i < 3; ++i)
+        const char* names[4] = { "SOFT", "HARD", "STATIC", "FAST" };
+        juce::Slider* sl[4] = { &softThr, &hardThr, &staticThr, &fastThr };
+        for (int i = 0; i < 4; ++i)
         {
             g.setColour (juce::Colour (kDim));
             g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
-            g.drawText (names[i], sl[i]->getX() - 60, sl[i]->getY() + 2, 58, 14,
+            g.drawText (names[i], sl[i]->getX() - 54, sl[i]->getY() + 2, 52, 14,
                         juce::Justification::right);
         }
     }
@@ -617,7 +631,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.6", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.7", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 

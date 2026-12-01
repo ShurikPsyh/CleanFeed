@@ -289,12 +289,14 @@ public:
     }
 
     // --- parameters -------------------------------------------------------
-    void setSoftThresholdDb   (float db) { softThrDb_   = std::max (2.0f,  std::min (24.0f, db)); }
-    void setHardThresholdDb   (float db) { hardThrDb_   = std::max (0.0f,  std::min (16.0f, db)); }
-    void setStaticThresholdDb (float db) { staticThrDb_ = std::max (0.0f,  std::min (16.0f, db)); }
+    void setSoftThresholdDb   (float db) { softThrDb_   = std::max (0.0f, std::min (30.0f, db)); }
+    void setHardThresholdDb   (float db) { hardThrDb_   = std::max (0.0f, std::min (30.0f, db)); }
+    void setStaticThresholdDb (float db) { staticThrDb_ = std::max (0.0f, std::min (30.0f, db)); }
+    void setFastThresholdDb   (float db) { fastThrDb_   = std::max (0.0f, std::min (30.0f, db)); }
     float getSoftThresholdDb()   const noexcept { return softThrDb_; }
     float getHardThresholdDb()   const noexcept { return hardThrDb_; }
     float getStaticThresholdDb() const noexcept { return staticThrDb_; }
+    float getFastThresholdDb()   const noexcept { return fastThrDb_; }
     void setDepth       (float v) { depth_ = clamp01 (v); }
     void setMode        (int   v) { mode_ = (v < 0) ? 0 : (v > 2 ? 2 : v); }
     void setBypass      (bool  v) { bypass_ = v; }
@@ -319,7 +321,7 @@ public:
     {
         if (on == capturing_) return;
         capturing_ = on;
-        if (on) capturedCount_ = 0;
+        if (on) { capturedCount_ = 0; capturedOnce_ = true; }
         else
         {
             for (auto& n : notches_) if (n.active) n.locked = true;
@@ -693,6 +695,7 @@ private:
         bool  manual   = false;     // frequency was set by the user
         bool  wasIsolated = false;  // the peak that created it was a lone howl
         float prominence  = 0.0f;   // peak strength when it was tracked
+        int   strain      = 0;      // frames held at full depth with the peak still up
     };
 
     struct FastNotch
@@ -774,6 +777,7 @@ private:
     float  softThrDb_   = 14.4f;   // prominence needed, dB above the floor
     float  hardThrDb_   = 6.3f;
     float  staticThrDb_ = 5.6f;
+    float  fastThrDb_   = 4.0f;
     float  depth_       = 0.9f;
     int    mode_        = Hybrid;
     int    nextId_      = 1;
@@ -794,6 +798,7 @@ private:
     bool   live_        = false;   // Live profile: fast, fixing, with safety duck
     bool   smart_       = false;   // experimental isolation/comb detector
     bool   capturing_   = false;   // ring-out phase: acquire and fix every mode
+    bool   capturedOnce_ = false;  // fast tier is armed only after a ring-out
     int    capturedCount_ = 0;
 
     // broad-hump detector: 1/6-octave bands, 95 Hz … 8 kHz
@@ -854,7 +859,11 @@ private:
     float softThresholdDb()   const { return softThrDb_;   }
     float hardThresholdDb()   const { return hardThrDb_;   }
     float staticThresholdDb() const { return staticThrDb_; }
-    bool  softEnabled()       const { return softThrDb_ < 23.5f; }
+    static constexpr float kThresholdOff = 29.5f;
+    bool  softEnabled()   const { return softThrDb_   < kThresholdOff; }
+    bool  hardEnabled()   const { return hardThrDb_   < kThresholdOff; }
+    bool  staticEnabled() const { return staticThrDb_ < kThresholdOff; }
+    bool  fastEnabled()   const { return fastThrDb_   < kThresholdOff; }
 
     // 95–500 Hz: 25 % less sensitive (mud/rumble), 2–18 kHz: 30 % more.
     float bandScale (float f) const noexcept
@@ -1308,7 +1317,7 @@ private:
         float maxProm = 0.0f;
         int newAllocations = 0;
 
-        for (int i = 0; i < numConfirmed; ++i)
+        for (int i = 0; i < numConfirmed && hardEnabled(); ++i)
         {
             maxProm = std::max (maxProm, confirmed[i].prominence);
 
@@ -1679,11 +1688,8 @@ private:
     // taken down a few dB before the hard stage has to act.
     void updateSoftNotches (const Candidate* cand, int n)
     {
-        if (! softEnabled())         // soft threshold at max → tier off
-        {
-            for (auto& sn : soft_) sn = SoftNotch {};
+        if (! softEnabled())         // threshold at max → no new soft notches
             return;
-        }
 
         bool used[kSoftNotches] = {};
         int assigned = 0;
@@ -1759,9 +1765,34 @@ private:
 
             if (! sn.locked && ! sn.manual) sn.target = cand[i].freq;
             sn.prominence = cand[i].prominence;
+
+            const bool strained = sn.depth >= 0.99f
+                && cand[i].prominence >= thresholdFor (cand[i].freq, staticThresholdDb());
+            sn.strain = strained ? std::min (sn.strain + 1, 100000) : 0;
+            if (live_ && staticEnabled() && ! sn.promoted
+                && sn.strain >= (int) (0.8 * fs_ / kHop))
+            {
+                sn.promoted = true;
+                placeStaticNotch (cand[i].freq, cand[i].level);
+            }
             sn.lastSeen = frameCount_;
             sn.level    = cand[i].level;
             sn.depth    = 1.0f;                        // 0 ms attack
+
+            // "Caught → released → caught again" within 3 s: this frequency
+            // keeps coming back, so give it a static notch immediately.
+            if (live_ && staticEnabled() && ! sn.promoted)
+            {
+                for (const auto& e : softEvents_)
+                    if (e.used
+                        && (frameCount_ - e.frame) < (long) (3.0 * fs_ / kHop)
+                        && std::abs (std::log2 (cand[i].freq / std::max (e.freq, 1.0f))) < 0.09f)
+                    {
+                        sn.promoted = true;
+                        placeStaticNotch (cand[i].freq, cand[i].level);
+                        break;
+                    }
+            }
             sn.lock     = std::min (sn.lock + 1, 100000);
             ++assigned;
 
@@ -1796,22 +1827,6 @@ private:
             sn.depth -= relInc;
             if (sn.depth <= 0.002f)
             {
-                // Was this same frequency caught before, recently?
-                bool repeat = false;
-                for (const auto& e : softEvents_)
-                    if (e.used
-                        && (frameCount_ - e.frame) < (long) (3.0 * fs_ / kHop)
-                        && std::abs (std::log2 (sn.freq / std::max (e.freq, 1.0f))) < 0.09f)
-                    { repeat = true; break; }
-
-                // Static notches belong to Live mode; Studio keeps none.
-                if (live_ && repeat && ! sn.promoted && sn.wasIsolated
-                    && sn.prominence >= thresholdFor (sn.freq, staticThresholdDb()))
-                {
-                    sn.promoted = true;
-                    placeStaticNotch (sn.freq, sn.level);
-                }
-
                 for (auto& e : softEvents_)
                     if (! e.used) { e = SoftEvent { sn.freq, frameCount_, true }; break; }
 
@@ -2053,7 +2068,7 @@ private:
                 fastCoeffs_[i] = BiquadCoeffs {};
                 continue;
             }
-            const float g   = gDb * 0.85f * std::max (0.0f, std::min (1.0f, f.depth));
+            const float g   = gDb * std::max (0.0f, std::min (1.0f, f.depth));
             const float amp = std::pow (10.0f, g / 20.0f);
             fastCoeffs_[i] = makeNotch (fs_, (double) f.freq, (double) f.q);
             fastMix_[i]    = std::max (0.0f, std::min (0.99999f, 1.0f - amp));
@@ -2076,18 +2091,27 @@ private:
             if (f.depth <= 0.001f) f = FastNotch {};
         }
 
-        if (! live_ || capturing_) return;
+        if (! live_ || capturing_ || ! capturedOnce_ || ! fastEnabled()) return;
 
         for (int i = 0; i < n; ++i)
         {
-            if (! cand[i].isolated || cand[i].age < 8) continue;
-            if (cand[i].prominence < thresholdFor (cand[i].freq, hardThresholdDb())) continue;
+            const float isoNeed = live_ ? 8.0f : kIsolationDb;
+            if (cand[i].isolation < isoNeed || cand[i].age < 8) continue;
+            if (cand[i].prominence < thresholdFor (cand[i].freq, fastThrDb_)) continue;
+            if (cand[i].dominance < 6.0f) continue;
 
             // already held by a fast notch?
             bool held = false;
             for (auto& f : fast_)
                 if (f.active && std::abs (std::log2 (cand[i].freq / f.freq)) < 0.08f)
-                { f.lastSeen = frameCount_; held = true; break; }
+                {
+                    // allow a small recentre while the resonance is still there
+                    if (std::abs (std::log2 (cand[i].freq / f.freq)) < 0.05f)
+                        f.freq += 0.30f * (cand[i].freq - f.freq);
+                    f.lastSeen = frameCount_;
+                    held = true;
+                    break;
+                }
             if (held) continue;
 
             // already handled by a permanent notch?

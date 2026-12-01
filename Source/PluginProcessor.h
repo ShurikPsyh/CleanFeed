@@ -77,6 +77,7 @@ public:
     static constexpr const char* ID_SOFT_THR   = "softthr";
     static constexpr const char* ID_HARD_THR   = "hardthr";
     static constexpr const char* ID_STATIC_THR = "staticthr";
+    static constexpr const char* ID_FAST_THR   = "fastthr";
     static constexpr const char* ID_BB_THR      = "bbthr";
     static constexpr const char* ID_BB_ATTACK   = "bbattack";
     static constexpr const char* ID_BB_RELEASE  = "bbrelease";

@@ -18,15 +18,19 @@ CleanFeedProcessor::createParameterLayout()
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_SOFT_THR, "Soft threshold",
-        NormalisableRange<float> (2.0f, 24.0f, 0.1f), 14.4f));
+        NormalisableRange<float> (0.0f, 30.0f, 0.1f), 14.4f));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_HARD_THR, "Hard threshold",
-        NormalisableRange<float> (0.0f, 16.0f, 0.1f), 6.3f));
+        NormalisableRange<float> (0.0f, 30.0f, 0.1f), 6.3f));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_STATIC_THR, "Static threshold",
-        NormalisableRange<float> (0.0f, 16.0f, 0.1f), 5.6f));
+        NormalisableRange<float> (0.0f, 30.0f, 0.1f), 5.6f));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ID_FAST_THR, "Fast threshold",
+        NormalisableRange<float> (0.0f, 30.0f, 0.1f), 4.0f));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_BB_THR, "Limiter threshold",
@@ -110,6 +114,7 @@ void CleanFeedProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     engine.setSoftThresholdDb   (apvts.getRawParameterValue (ID_SOFT_THR)->load());
     engine.setHardThresholdDb   (apvts.getRawParameterValue (ID_HARD_THR)->load());
     engine.setStaticThresholdDb (apvts.getRawParameterValue (ID_STATIC_THR)->load());
+    engine.setFastThresholdDb   (apvts.getRawParameterValue (ID_FAST_THR)->load());
     engine.setBroadbandThrDb    (apvts.getRawParameterValue (ID_BB_THR)->load());
     engine.setBroadbandAttack   (apvts.getRawParameterValue (ID_BB_ATTACK)->load());
     engine.setBroadbandRelease  (apvts.getRawParameterValue (ID_BB_RELEASE)->load());

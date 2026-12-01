@@ -162,7 +162,7 @@ private:
     CleanFeedLNF lnf;
 
     juce::Slider depth, hold, output;
-    juce::Slider softThr, hardThr, staticThr;
+    juce::Slider softThr, hardThr, staticThr, fastThr;
     juce::Slider bbThr, bbAtk, bbRel;
 
     juce::TextButton sensBtn { "SENS" };
@@ -180,7 +180,7 @@ private:
     juce::TextButton   clearStaticButton { "Clear static" };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
-        aDepth, aHold, aOut, aSoft, aHard, aStatic, aBbThr, aBbAtk, aBbRel;
+        aDepth, aHold, aOut, aSoft, aHard, aStatic, aFast, aBbThr, aBbAtk, aBbRel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         aBypass, aHum, aLock, aHp, aLive, aSmart, aCapture;
 
