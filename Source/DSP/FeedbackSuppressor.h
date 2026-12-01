@@ -966,13 +966,13 @@ private:
 
     float depthGainDb() const
     {
-        return -(10.0f + 50.0f * depth_);
+        return -60.0f * depth_;      // 0 % = no cut at all, 100 % = −60 dB
     }
 
     // Extra feedback-driven reduction on top of the limiter ceiling.
     float broadbandAmountDb() const
     {
-        const float full = 6.0f + 10.0f * depth_;
+        const float full = 16.0f * depth_;      // 0 % = no ducking either
         return (mode_ == Hybrid) ? full * 0.35f : full;
     }
 
@@ -1532,7 +1532,8 @@ private:
                 // Only a peak right next to the notch may widen it. The centre
                 // never moves: a placed notch is fixed.
                 NotchFilter& nt = notches_[best];
-                nt.qTarget    = std::max (6.0f, std::min (12.0f, nt.qTarget) * 0.85f);
+                nt.qTarget    = std::max (capturing_ ? 4.0f : 8.0f,
+                                          std::min (12.0f, nt.qTarget) * 0.85f);
                 nt.lastSeen   = frameCount_;
                 nt.prominence = std::max (nt.prominence, confirmed[i].prominence);
                 nt.depthTarget = 1.0f;
@@ -1598,7 +1599,7 @@ private:
             nt.firstSeen    = frameCount_;
             nt.fromFeedback = true;   // it passed the evidence gate
             nt.depthLimit   = nt.isStatic ? kStaticDepthFactor : 1.0f;
-            nt.depthFactor  = nt.depthLimit * 0.45f;   // start shallow
+            nt.depthFactor  = nt.depthLimit;           // Depth is the real depth
             nt.depthScale   = 0.0f;      // ramp in over ~50 ms
             nt.depthTarget  = 1.0f;
             nt.release      = false;
@@ -1754,7 +1755,8 @@ private:
                     if (nt.depthFactor < nt.depthLimit - 1.0e-3f)
                         nt.depthFactor = std::min (nt.depthLimit, nt.depthFactor + 0.04f);
                     else if (fixedQ_ <= 0.0f)
-                        nt.qTarget = std::max (4.0f, nt.qTarget * 0.90f);
+                        nt.qTarget = std::max (capturing_ ? 4.0f : 8.0f,
+                                               nt.qTarget * 0.90f);
                 }
                 else if (bestM < levelGate_ * 0.5f)
                 {
@@ -2117,7 +2119,7 @@ private:
         nt.q            = defaultQ (freq);
         nt.qTarget      = nt.q;
         nt.depthLimit   = kStaticDepthFactor;         // gentler than a hard notch
-        nt.depthFactor  = nt.depthLimit * 0.45f;      // start shallow
+        nt.depthFactor  = nt.depthLimit;              // Depth is the real depth
         nt.depthScale   = 0.0f;
         nt.depthTarget  = 1.0f;
         nt.release      = false;
@@ -2204,8 +2206,8 @@ private:
             }
             }
 
-            const float g   = gDb * nt.depthFactor * std::max (0.0f, std::min (1.0f, nt.depthScale))
-                            + nt.extraDb;
+            const float g   = (gDb * nt.depthFactor + nt.extraDb * depth_)
+                            * std::max (0.0f, std::min (1.0f, nt.depthScale));
             const float amp = std::pow (10.0f, g / 20.0f);      // residual at centre
             coeffs_[n] = makeNotch (fs_, (double) nt.freq, (double) nt.q);
             mix_[n]    = std::max (0.0f, std::min (0.99999f, 1.0f - amp));
@@ -2329,7 +2331,7 @@ private:
     {
         if (! hum50_) { humMix_ = 0.0f; return; }
 
-        const float g   = depthGainDb() * 0.8f;
+        const float g   = -55.0f * 0.8f;   // 50 Hz notch: independent of Depth
         const float amp = std::pow (10.0f, g / 20.0f);
         humCoeffs_ = makeNotch (fs_, 50.0, 20.0);
         humMix_    = std::max (0.0f, std::min (0.9999f, 1.0f - amp));
