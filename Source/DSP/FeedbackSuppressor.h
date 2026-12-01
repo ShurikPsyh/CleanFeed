@@ -572,8 +572,9 @@ public:
 
                     x *= std::pow (10.0f, (lim.bbGainDb + lim.bbDuckDb) / 20.0f);
                 }
-                if (blend_ < 0.9999f)
-                    x = dry + blend_ * (x - dry);
+                blendSm_ += 0.0005f * (blend_ - blendSm_);
+                if (blendSm_ < 0.9999f)
+                    x = dry + blendSm_ * (x - dry);
 
                 x = processLimiter (ch, x);
                 d[i] = x;
@@ -821,6 +822,7 @@ private:
     SoftEvent softEvents_[8] {};
     float  trimDb_      = 0.0f;
     float  blend_       = 1.0f;   // processed / dry blend
+    float  blendSm_     = 1.0f;   // smoothed, avoids clicks on knob moves
     bool   hum50_       = false;
     bool   hpOn_        = false;
     bool   live_        = false;   // Live profile: fast, fixing, with safety duck
@@ -1871,6 +1873,7 @@ private:
                 sn = SoftNotch {};
                 sn.active = true;
                 sn.q = 5.0f;
+                sn.freq = cand[i].freq;      // start on target, never sweep
                 sn.id = nextId_++;
                 sn.wasIsolated = cand[i].isolated;
                 sn.prominence  = cand[i].prominence;
@@ -1896,7 +1899,10 @@ private:
             }
             sn.lastSeen = frameCount_;
             sn.level    = cand[i].level;
-            sn.depth    = 1.0f;                        // 0 ms attack
+            {
+                const float up = (float) kHop / (float) (fs_ * 0.010);   // 10 ms
+                sn.depth = std::min (1.0f, sn.depth + up);
+            }
 
             // "Caught → released → caught again" within 3 s: this frequency
             // keeps coming back, so give it a static notch immediately.
