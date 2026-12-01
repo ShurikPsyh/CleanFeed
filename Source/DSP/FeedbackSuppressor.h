@@ -810,6 +810,15 @@ private:
     float  urgentLin_   = 0.12f;
     long   breakStart_  = -1;
     long   lonePeakFrame_ = -1000000;
+
+    // Robust instantaneous level: median of block peaks over ~0.7 s, so a
+    // single transient (mic drop, drum hit) cannot move the reference.
+    static constexpr int kPeakHist = 512;
+    float  peakHist_[kPeakHist] {};
+    float  medianScratch_[kPeakHist] {};
+    int    peakHistCount_ = 0;
+    int    peakHistPos_ = 0;
+    float  instantDb_ = -60.0f;
     bool   smart_       = false;   // experimental isolation/comb detector
     bool   capturing_   = false;   // ring-out phase: acquire and fix every mode
     bool   capturedOnce_ = false;  // fast tier is armed only after a ring-out
@@ -930,11 +939,29 @@ private:
     {
         const float dt = (float) blockSamples / (float) fs_;
 
+        // --- robust instantaneous level: median over ~0.7 s ----------------
+        peakHist_[peakHistPos_] = levelDb;
+        peakHistPos_ = (peakHistPos_ + 1) % kPeakHist;
+        peakHistCount_ = std::min (peakHistCount_ + 1, kPeakHist);
+
+        const int win = std::max (4, std::min (kPeakHist,
+                     (int) (0.7 * fs_ / (double) std::max (1, blockSamples))));
+        const int n = std::min (peakHistCount_, win);
+        for (int i = 0; i < n; ++i)
+        {
+            const int idx = (peakHistPos_ - n + i + kPeakHist * 2) % kPeakHist;
+            medianScratch_[i] = peakHist_[idx];
+        }
+        std::nth_element (medianScratch_, medianScratch_ + n / 2, medianScratch_ + n);
+        instantDb_ = medianScratch_[n / 2];
+
         // Freeze while feedback is being confirmed: the howl must not raise
         // its own detection threshold.
         if ((frameCount_ - lastFeedbackFrame_) < (long) (0.5 * fs_ / kHop)
             || (frameCount_ - lonePeakFrame_) < (long) (0.5 * fs_ / kHop))
             return;
+
+        levelDb = instantDb_;
 
         const bool inBreak = (levelDb < programDb_ - 12.0f) || (levelDb < -55.0f);
         if (inBreak)
@@ -948,7 +975,9 @@ private:
             breakStart_ = -1;
             const float tau  = (levelDb > programDb_) ? 0.15f : 25.0f;
             const float coef = 1.0f - std::exp (-dt / std::max (tau, 1.0e-4f));
-            programDb_ += coef * (levelDb - programDb_);
+            float step = coef * (levelDb - programDb_);
+            if (step > 0.0f) step = std::min (step, 12.0f * dt);   // ≤12 dB/s rise
+            programDb_ += step;
             programDb_ = std::max (-60.0f, std::min (0.0f, programDb_));
         }
 
