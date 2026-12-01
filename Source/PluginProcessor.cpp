@@ -64,6 +64,10 @@ CleanFeedProcessor::createParameterLayout()
             })));
 
     layout.add (std::make_unique<AudioParameterFloat> (
+        ID_MIX, "Mix",
+        NormalisableRange<float> (0.0f, 100.0f, 0.5f), 100.0f));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
         ID_OUTPUT, "Output",
         NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f,
         AudioParameterFloatAttributes().withLabel ("dB")));
@@ -121,6 +125,7 @@ void CleanFeedProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     engine.setDepth       (apvts.getRawParameterValue (ID_DEPTH)->load() * 0.01f);
     engine.setHoldMinutes (5.0f * std::pow (120.0f, apvts.getRawParameterValue (ID_HOLD)->load()));
     engine.setOutputTrimDb (apvts.getRawParameterValue (ID_OUTPUT)->load());
+    engine.setMix          (apvts.getRawParameterValue (ID_MIX)->load() * 0.01f);
     engine.setHum50       (apvts.getRawParameterValue (ID_HUM50)->load() > 0.5f);
     const bool lockNow = apvts.getRawParameterValue (ID_LOCK)->load() > 0.5f;
     if (lockNow != lastLockState_) { engine.setLocked (lockNow); lastLockState_ = lockNow; }

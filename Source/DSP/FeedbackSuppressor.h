@@ -318,6 +318,7 @@ public:
     void setFixedQ      (float q) { fixedQ_ = q; }   // 0 = automatic
     void setHoldMinutes (float m) { holdMinutes_ = std::max (0.1f, m); }
     void setOutputTrimDb (float db) { trimDb_ = db; }
+    void setMix (float v) { blend_ = std::max (0.0f, std::min (1.0f, v)); }
     void setBroadbandThrDb   (float db) { bbThrDb_     = std::max (-24.0f, std::min (0.0f, db)); }
     void setBroadbandAttack  (float ms) { bbAttackMs_  = std::max (0.0f, std::min (100.0f, ms)); recomputeBbCoefs(); }
     void setBroadbandRelease (float ms) { bbReleaseMs_ = std::max (40.0f, std::min (1000.0f, ms)); recomputeBbCoefs(); }
@@ -521,7 +522,8 @@ public:
 
             for (int i = 0; i < numSamples; ++i)
             {
-                float x = d[i];
+                const float dry = d[i];
+                float x = dry;
 
                 if (hpOn_)
                     x = hpf[1].process (hpf[0].process (x, hpCoeffs_[0]), hpCoeffs_[1]);
@@ -570,6 +572,9 @@ public:
 
                     x *= std::pow (10.0f, (lim.bbGainDb + lim.bbDuckDb) / 20.0f);
                 }
+                if (blend_ < 0.9999f)
+                    x = dry + blend_ * (x - dry);
+
                 x = processLimiter (ch, x);
                 d[i] = x;
                 outSum += (double) x * x;
@@ -815,6 +820,7 @@ private:
     struct SoftEvent { float freq = 0.0f; long frame = -1000000; bool used = false; };
     SoftEvent softEvents_[8] {};
     float  trimDb_      = 0.0f;
+    float  blend_       = 1.0f;   // processed / dry blend
     bool   hum50_       = false;
     bool   hpOn_        = false;
     bool   live_        = false;   // Live profile: fast, fixing, with safety duck

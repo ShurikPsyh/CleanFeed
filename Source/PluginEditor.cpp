@@ -316,6 +316,9 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     configureKnob (depth,  "DEPTH",  0.0, 100.0, 50.0, " %");
     configureKnob (hold,   "HOLD",   0.0, 1.0, 0.3742, "");
     configureKnob (output, "OUTPUT", -12.0, 12.0, 0.0, " dB");
+    configureKnob (mix,    "MIX",    0.0, 100.0, 50.0, " %");
+    mix.setNumDecimalPlacesToDisplay (0);
+    mix.setTooltip ("Blend between the dry signal (0 %) and the processed signal (100 %)");
     depth.setRange (0.0, 100.0, 1.0);
 
     hold.textFromValueFunction = [] (double v)
@@ -362,7 +365,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     bbAtk.setTooltip ("Attack time - how fast the limiter clamps down");
     bbRel.setTooltip ("Release time - how fast it recovers");
 
-    for (auto* k : { &depth, &hold, &output })
+    for (auto* k : { &depth, &hold, &output, &mix })
         addAndMakeVisible (*k);
     for (auto* k : { &softThr, &hardThr, &staticThr, &fastThr })
     {
@@ -381,6 +384,8 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
                  (apvts, CleanFeedProcessor::ID_HOLD, hold);
     aOut   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
                  (apvts, CleanFeedProcessor::ID_OUTPUT, output);
+    aMix   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                 (apvts, CleanFeedProcessor::ID_MIX, mix);
     aSoft  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
                  (apvts, CleanFeedProcessor::ID_SOFT_THR, softThr);
     aHard  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
@@ -535,10 +540,11 @@ void CleanFeedEditor::resized()
     capBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
 
     main.removeFromLeft (10);
-    const int w = main.getWidth() / 3;
-    depth.setBounds  (main.removeFromLeft (w).reduced (4, 0));
-    hold.setBounds   (main.removeFromLeft (w).reduced (4, 0));
-    output.setBounds (main.reduced (4, 0));
+    const int w = main.getWidth() / 4;
+    depth.setBounds  (main.removeFromLeft (w).reduced (3, 0));
+    hold.setBounds   (main.removeFromLeft (w).reduced (3, 0));
+    output.setBounds (main.removeFromLeft (w).reduced (3, 0));
+    mix.setBounds    (main.reduced (3, 0));
 
     // ---- sensitivity panel -----------------------------------------------
     if (sensOpen_)
@@ -600,7 +606,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (kDim));
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-    for (auto* s : { &depth, &hold, &output })
+    for (auto* s : { &depth, &hold, &output, &mix })
         g.drawText (s->getName(), s->getX(), s->getY() - 15, s->getWidth(), 13,
                     juce::Justification::centred);
 
@@ -631,7 +637,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.11", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.12", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 

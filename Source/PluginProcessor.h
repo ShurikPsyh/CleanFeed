@@ -84,6 +84,7 @@ public:
     static constexpr const char* ID_DEPTH       = "depth";
     static constexpr const char* ID_HOLD        = "hold";
     static constexpr const char* ID_OUTPUT      = "output";
+    static constexpr const char* ID_MIX         = "mix";
     static constexpr const char* ID_HUM50       = "hum50";
     static constexpr const char* ID_LOCK        = "lock";
     static constexpr const char* ID_LIVE        = "live";
