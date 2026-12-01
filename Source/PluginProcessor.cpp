@@ -92,7 +92,7 @@ void CleanFeedProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, samplesPerBlock,
                     juce::jmax (1, getTotalNumOutputChannels()));
-    engine.reset();
+    engine.clearStates();
 }
 
 bool CleanFeedProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const

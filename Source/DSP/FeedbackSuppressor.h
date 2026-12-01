@@ -285,6 +285,27 @@ public:
         recomputeHighPass();
     }
 
+    // Clears runtime state (filters, buffers) but KEEPS the notch bank.
+    // Called by the host on buffer-size changes.
+    void clearStates()
+    {
+        std::fill (ring_.begin(), ring_.end(), 0.0f);
+        writeIdx_ = 0;
+        hopCount_ = 0;
+        for (auto& s : channelState_) s.reset();
+        for (auto& l : limiterState_) l = LimiterState {};
+        std::fill (prevMag_.begin(), prevMag_.end(), 0.0f);
+        std::fill (peakAge_.begin(), peakAge_.end(), 0);
+        std::fill (riseAge_.begin(), riseAge_.end(), 0);
+        for (int b = 0; b < kHumpBands; ++b) { humpEnergy_[b] = 0.0f; humpAge_[b] = 0; }
+        activity_ = 0.0f;
+        lastFeedbackFrame_ = -1000000;
+        blendSm_ = blend_;
+        recomputeNotchCoeffs();
+        recomputeSoftCoeffs();
+        recomputeFastCoeffs();
+    }
+
     void reset()
     {
         std::fill (ring_.begin(), ring_.end(), 0.0f);
@@ -1874,6 +1895,7 @@ private:
                 sn.active = true;
                 sn.q = 5.0f;
                 sn.freq = cand[i].freq;      // start on target, never sweep
+                sn.target = cand[i].freq;
                 sn.id = nextId_++;
                 sn.wasIsolated = cand[i].isolated;
                 sn.prominence  = cand[i].prominence;
@@ -1885,7 +1907,8 @@ private:
                     { sn.lock = m.lock; m.used = false; break; }
             }
 
-            if (! sn.locked && ! sn.manual) sn.target = cand[i].freq;
+            if (! sn.locked && ! sn.manual)
+                sn.target += 0.10f * (cand[i].freq - sn.target);   // steady tracking
             sn.prominence = cand[i].prominence;
 
             const bool strained = sn.depth >= 0.99f
