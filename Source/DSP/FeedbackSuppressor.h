@@ -229,6 +229,9 @@ public:
     // ---------------------------------------------------------------------
     void prepare (double sampleRate, int /*maxBlockSize*/, int numChannels)
     {
+        // Hosts re-prepare on buffer-size changes. Keep the notch bank unless
+        // the sample rate really changed (then everything must be rebuilt).
+        const bool fsChanged = (std::abs (sampleRate - fs_) > 0.5) || (fs_ <= 0.0);
         fs_ = sampleRate;
         numChannels_ = std::min (numChannels, kMaxChannels);
         binHz_ = (float) (fs_ / kFftSize);
@@ -259,15 +262,27 @@ public:
         peakAge_.assign (kNumBins, 0);
         riseAge_.assign (kNumBins, 0);
 
-        for (auto& n : notches_) n = NotchFilter {};
+        if (fsChanged)
+        {
+            for (auto& n : notches_) n = NotchFilter {};
+            for (auto& n : soft_)    n = SoftNotch {};
+            for (auto& n : fast_)    n = FastNotch {};
+            frameCount_ = 0;
+            lastFeedbackFrame_ = -1000000;
+            lonePeakFrame_ = -1000000;
+            breakStart_ = -1;
+            programDb_ = -60.0f;
+        }
 
         channelState_.assign ((size_t) kMaxChannels * (kMaxNotches + kSoftNotches + kFastNotches + 3), BiquadState {});
         limiterState_.assign ((size_t) kMaxChannels, LimiterState {});
 
-        frameCount_ = 0;
         activity_ = 0.0f;
-        lastFeedbackFrame_ = -1000000;
         recomputeNotchCoeffs();
+        recomputeSoftCoeffs();
+        recomputeFastCoeffs();
+        recomputeHum();
+        recomputeHighPass();
     }
 
     void reset()
@@ -1454,6 +1469,14 @@ private:
                 // Locked: the notch is frozen, no refresh and no deepening.
                 if (nb.locked)
                 {
+                    // The fixed notch is not enough any more: widen it. The
+                    // centre never moves, so the bank stays fixed.
+                    if (confirmed[i].level > vLoudLin_
+                        || confirmed[i].prominence > thresholdFor (confirmed[i].freq, hardThresholdDb()) + 6.0f)
+                    {
+                        nb.qTarget = std::max (4.0f, nb.qTarget * 0.90f);
+                        nb.depthTarget = 1.0f;
+                    }
                     matched[best] = true;
                     continue;
                 }
@@ -2122,8 +2145,15 @@ private:
         for (int n = 0; n < kMaxNotches; ++n)
         {
             NotchFilter& nt = notches_[n];
-            if (! nt.active || nt.locked || nt.manual) continue;
+            if (! nt.active) continue;
 
+            if (nt.locked || nt.manual)
+            {
+                nt.q += 0.30f * (nt.qTarget - nt.q);      // follow a widened Q
+                nt.q  = std::max (4.0f, std::min (20.0f, nt.q));
+            }
+            else
+            {
             nt.freq += 0.35f * (nt.target - nt.freq);
             nt.q    += 0.30f * (nt.qTarget - nt.q);
             nt.q     = std::max (4.0f, std::min (20.0f, nt.q));
@@ -2142,6 +2172,7 @@ private:
             {
                 nt = NotchFilter {};
                 continue;
+            }
             }
 
             const float g   = gDb * nt.depthFactor * std::max (0.0f, std::min (1.0f, nt.depthScale))
