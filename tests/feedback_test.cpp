@@ -67,6 +67,7 @@ struct Options
     double killAt      = 0.0;     // drop loop gain to 0 at this time
     int    mode        = dsp::FeedbackSuppressor::Hybrid;
     float  sensitivity = 0.6f;
+    bool   smart       = false;
     float  depth       = 0.9f;
     float  holdMinutes = 5.0f;
 };
@@ -89,6 +90,7 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     sup.setSoftThresholdDb   (14.4f);
     sup.setHardThresholdDb   (6.3f);
     sup.setStaticThresholdDb (5.6f);
+    sup.setSmartDetector (o.smart);
     sup.setDepth (o.depth);
     sup.setHoldMinutes (o.holdMinutes);
     sup.setMode (o.mode);
@@ -247,6 +249,7 @@ int main()
         Options ref = base; ref.freqs[0] = 1200.0; ref.delay = 40; ref.mode = 0;
         ref.withMusic = true; ref.modeGainDb = 0.0;          // stable loop
         Options act = ref;  act.bypass = false; act.modeGainDb = 3.0;  // howling
+        ref.smart = act.smart = true;                        // music protection on
 
         auto r = runScenario (ref), a = runScenario (act);
         const double keep = dB (a.rmsLast, r.rmsLast);

@@ -330,6 +330,8 @@ public:
     }
     int getCapturedCount() const noexcept { return capturedCount_; }
     float getAutoGainDb() const noexcept { return autoGainDb_; }
+    float getProgramLevelDb() const noexcept { return programDb_; }
+    float getVeryLoudGateDb() const noexcept { return 20.0f * std::log10 (std::max (vLoudLin_, 1.0e-9f)); }
 
     int   getActiveNotches() const noexcept { return activeCount_; }
 
@@ -472,14 +474,19 @@ public:
 
         // Input level of this block (level proxy for the compensation).
         double inSum = 0.0;
+        float  inPeak = 0.0f;
         for (int ch = 0; ch < nch; ++ch)
         {
             const float* d = channels[ch];
             if (d == nullptr) continue;
             for (int i = 0; i < numSamples; ++i)
+            {
                 inSum += (double) d[i] * d[i];
+                inPeak = std::max (inPeak, std::abs (d[i]));
+            }
         }
         const double inRms = std::sqrt (inSum / (double) std::max (1, nch * numSamples));
+        updateProgramLevel (20.0f * std::log10 (std::max (inPeak, 1.0e-6f)), numSamples);
 
         const float makeup = std::pow (10.0f, (autoGainDb_ + trimDb_) / 20.0f);
         double outSum = 0.0;
@@ -796,6 +803,13 @@ private:
     bool   hum50_       = false;
     bool   hpOn_        = false;
     bool   live_        = false;   // Live profile: fast, fixing, with safety duck
+
+    // Adaptive thresholds: typical programme level over the last seconds.
+    float  programDb_   = -60.0f;
+    float  vLoudLin_    = 0.05f;
+    float  urgentLin_   = 0.12f;
+    long   breakStart_  = -1;
+    long   lonePeakFrame_ = -1000000;
     bool   smart_       = false;   // experimental isolation/comb detector
     bool   capturing_   = false;   // ring-out phase: acquire and fix every mode
     bool   capturedOnce_ = false;  // fast tier is armed only after a ring-out
@@ -907,6 +921,45 @@ private:
     {
         const float full = 6.0f + 10.0f * depth_;
         return (mode_ == Hybrid) ? full * 0.35f : full;
+    }
+
+    // Fast attack / slow decay level reference. A break in the programme
+    // (announcement, talking between songs) holds the reference instead of
+    // dragging the thresholds down; a very long break resets it.
+    void updateProgramLevel (float levelDb, int blockSamples)
+    {
+        const float dt = (float) blockSamples / (float) fs_;
+
+        // Freeze while feedback is being confirmed: the howl must not raise
+        // its own detection threshold.
+        if ((frameCount_ - lastFeedbackFrame_) < (long) (0.5 * fs_ / kHop)
+            || (frameCount_ - lonePeakFrame_) < (long) (0.5 * fs_ / kHop))
+            return;
+
+        const bool inBreak = (levelDb < programDb_ - 12.0f) || (levelDb < -55.0f);
+        if (inBreak)
+        {
+            if (breakStart_ < 0) breakStart_ = frameCount_;
+            if ((frameCount_ - breakStart_) > (long) (300.0 * fs_ / kHop))
+                programDb_ = std::max (-60.0f, levelDb);   // between sets
+        }
+        else
+        {
+            breakStart_ = -1;
+            const float tau  = (levelDb > programDb_) ? 0.15f : 25.0f;
+            const float coef = 1.0f - std::exp (-dt / std::max (tau, 1.0e-4f));
+            programDb_ += coef * (levelDb - programDb_);
+            programDb_ = std::max (-60.0f, std::min (0.0f, programDb_));
+        }
+
+        // Relative gates: a howl must at least match the programme, and a
+        // runaway must clearly exceed it.
+        const float vLoudDb  = capturing_ ? -55.0f
+                                          : std::min (-0.1f, std::max (-55.0f, programDb_ + 3.0f));
+        const float urgentDb = capturing_ ? -55.0f
+                                          : std::min (-0.1f, std::max (-55.0f, programDb_ + 6.0f));
+        vLoudLin_  = std::pow (10.0f, vLoudDb  / 20.0f);
+        urgentLin_ = std::pow (10.0f, urgentDb / 20.0f);
     }
 
     void updateBBDuckTarget()
@@ -1128,6 +1181,22 @@ private:
             medianMag = std::max (medianBuf_[(size_t) (nb / 2)], 1.0e-9f);
         }
 
+        // A single tone that dwarfs everything else is a howl, not a programme:
+        // measure the strongest bin against the strongest bin outside its lobe.
+        {
+            int   k1 = 0;
+            float m1 = 0.0f;
+            for (int k = 2; k < kNumBins - 2; ++k)
+                if (mag_[(size_t) k] > m1) { m1 = mag_[(size_t) k]; k1 = k; }
+
+            float m2 = 0.0f;
+            for (int k = 2; k < kNumBins - 2; ++k)
+                if (std::abs (k - k1) > 3) m2 = std::max (m2, mag_[(size_t) k]);
+
+            if (m1 > std::max (m2, 1.0e-9f) * 3.98f)      // +12 dB over the rest
+                lonePeakFrame_ = frameCount_;
+        }
+
         const float floorMag = 3.0e-5f;
         for (int k = 2; k < kNumBins - 2; ++k)
         {
@@ -1274,10 +1343,8 @@ private:
             const bool  isolated = ! smartActive || (cand[i].isolation >= isoNeed);
             const bool  lone      = isolated && (! musical || expGrow);
             const bool growing    = lone && cand[i].growth > 1.5f && cand[i].age >= 24;
-            const float loudGate  = live_ ? 0.08f : 0.25f;
-            const bool veryLoud   = (live_ || lone) && cand[i].level > loudGate && cand[i].age >= 2;
-            const float urgentGate = live_ ? 0.20f : 0.50f;
-            const bool urgent     = (live_ || lone) && cand[i].level > urgentGate && cand[i].age >= 1;
+            const bool veryLoud   = lone && cand[i].level > vLoudLin_  && cand[i].age >= 2;
+            const bool urgent     = lone && cand[i].level > urgentLin_ && cand[i].age >= 1;
             // Independent of the soft tier: a peak that simply stays there.
             const int sustainedFrames = live_ ? (int) (0.03 * fs_ / kHop)
                                               : (int) (0.10 * fs_ / kHop);
@@ -1607,7 +1674,7 @@ private:
                 // peak is far down, tighten a little at a time.
                 // Still not suppressed → deepen first, widen only after the
                 // depth ceiling is reached.
-                if (bestM > levelGate_ * 2.0f)
+                if (bestM > levelGate_ * 4.0f)
                 {
                     if (nt.depthFactor < nt.depthLimit - 1.0e-3f)
                         nt.depthFactor = std::min (nt.depthLimit, nt.depthFactor + 0.04f);
