@@ -68,6 +68,7 @@ public:
     int  getCapturedCount() const         { return engine.getCapturedCount(); }
 
     float getActivity()      const noexcept { return activity_.load(); }
+    float getBroadbandReduction() const noexcept { return bbReduction_.load(); }
     float getInputLevel()    const noexcept { return inputLevel_.load(); }
     int   getActiveNotches() const noexcept { return notches_.load(); }
     int   getSoftNotches()   const noexcept { return softNotches_.load(); }
@@ -107,6 +108,7 @@ private:
     std::atomic<int>   fastNotches_{ 0 };
     std::atomic<int>   staticNotches_{ 0 };
     std::atomic<int>   hardNotches_ { 0 };
+    std::atomic<float> bbReduction_ { 0.0f };
     std::atomic<bool>  clearRequest_ { false };
     std::atomic<bool>  clearHardRequest_ { false };
     std::atomic<bool>  clearStaticRequest_ { false };

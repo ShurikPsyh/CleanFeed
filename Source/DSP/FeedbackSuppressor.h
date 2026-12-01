@@ -362,12 +362,13 @@ public:
         else
         {
             for (auto& n : notches_) if (n.active) n.locked = true;
-            for (auto& n : soft_)    if (n.active) n.locked = true;
+            // soft notches stay dynamic on purpose
         }
     }
     int getCapturedCount() const noexcept { return capturedCount_; }
     float getAutoGainDb() const noexcept { return autoGainDb_; }
     float getProgramLevelDb() const noexcept { return programDb_; }
+    float getBroadbandReductionDb() const noexcept { return bbReductionDb_; }
     float getVeryLoudGateDb() const noexcept { return 20.0f * std::log10 (std::max (vLoudLin_, 1.0e-9f)); }
 
     int   getActiveNotches() const noexcept { return activeCount_; }
@@ -602,6 +603,14 @@ public:
                 d[i] = x;
                 outSum += (double) x * x;
             }
+        }
+
+        {
+            float worst = 0.0f;
+            for (int ch = 0; ch < nch; ++ch)
+                worst = std::min (worst, limiterState_[(size_t) ch].bbGainDb
+                                        + limiterState_[(size_t) ch].bbDuckDb);
+            bbReductionDb_ = -worst;
         }
 
         // Update the compensation once per block from the level ratio.
@@ -920,6 +929,7 @@ private:
     float bbAttackMs_  = 10.0f;
     float bbReleaseMs_ = 200.0f;
     float bbDuckTargetDb_ = 0.0f;
+    float bbReductionDb_ = 0.0f;
     float bbAttackCoef_  = 0.5f;
     float bbReleaseCoef_ = 0.001f;
 

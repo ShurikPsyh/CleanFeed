@@ -188,6 +188,7 @@ private:
     juce::Rectangle<int> spectrumArea, bbGraphArea;
     std::unique_ptr<NotchListPanel> listPanel_;
 
+    bool bbBlink_ = false;
     bool sensOpen_ = false;
     bool bbOpen_   = false;
     bool listOpen_ = false;

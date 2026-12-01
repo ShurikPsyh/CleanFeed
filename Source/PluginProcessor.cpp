@@ -157,6 +157,7 @@ void CleanFeedProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     staticNotches_.store (engine.getStaticNotchCount());
     hardNotches_.store (engine.getHardNotchCount());
     fastNotches_.store (engine.getFastNotchCount());
+    bbReduction_.store (engine.getBroadbandReductionDb());
 
     float peak = 0.0f;
     for (int ch = 0; ch < nch; ++ch)

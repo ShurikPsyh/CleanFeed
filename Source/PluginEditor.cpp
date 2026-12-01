@@ -502,6 +502,24 @@ void CleanFeedEditor::updateWindow()
 
     setSize (w, h);
     resized();
+    // gentle blink on the BROADBAND button when the safety duck/limiter works
+    {
+        const float red = proc.getBroadbandReduction();
+        if (red > 0.5f)
+        {
+            bbBlink_ = ! bbBlink_;
+            bbBtn.setColour (juce::TextButton::textColourOffId,
+                             bbBlink_ ? juce::Colour (kAmber) : juce::Colour (kCream));
+            bbBtn.repaint();
+        }
+        else if (bbBlink_)
+        {
+            bbBlink_ = false;
+            bbBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (kCream));
+            bbBtn.repaint();
+        }
+    }
+
     if (listOpen_) listPanel_->refresh();
 }
 
@@ -637,7 +655,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.16", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.17", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 
@@ -888,6 +906,24 @@ void CleanFeedEditor::timerCallback()
     {
         humButton.setEnabled (! hp);
         humButton.repaint();
+    }
+
+    // gentle blink on the BROADBAND button when the safety duck/limiter works
+    {
+        const float red = proc.getBroadbandReduction();
+        if (red > 0.5f)
+        {
+            bbBlink_ = ! bbBlink_;
+            bbBtn.setColour (juce::TextButton::textColourOffId,
+                             bbBlink_ ? juce::Colour (kAmber) : juce::Colour (kCream));
+            bbBtn.repaint();
+        }
+        else if (bbBlink_)
+        {
+            bbBlink_ = false;
+            bbBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (kCream));
+            bbBtn.repaint();
+        }
     }
 
     if (listOpen_) listPanel_->refresh();
