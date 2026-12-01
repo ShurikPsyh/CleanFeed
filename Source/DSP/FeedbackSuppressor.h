@@ -1469,14 +1469,8 @@ private:
                 // Locked: the notch is frozen, no refresh and no deepening.
                 if (nb.locked)
                 {
-                    // The fixed notch is not enough any more: widen it. The
-                    // centre never moves, so the bank stays fixed.
-                    if (confirmed[i].level > vLoudLin_
-                        || confirmed[i].prominence > thresholdFor (confirmed[i].freq, hardThresholdDb()) + 6.0f)
-                    {
-                        nb.qTarget = std::max (4.0f, nb.qTarget * 0.90f);
-                        nb.depthTarget = 1.0f;
-                    }
+                    // Frozen bank: the room map never changes after capture.
+                    // Any residual feedback is handled by the fast tier.
                     matched[best] = true;
                     continue;
                 }
@@ -2241,12 +2235,17 @@ private:
                 }
             if (held) continue;
 
-            // already handled by a permanent notch?
+            // A permanent notch normally covers the frequency — but if the
+            // peak is still strong the fixed notch is not enough, and the fast
+            // tier is exactly the layer that may act on top of it.
             bool covered = false;
             for (auto& nt : notches_)
                 if (nt.active && std::abs (std::log2 (cand[i].freq / nt.freq)) < 0.10f)
                 { covered = true; break; }
-            if (covered) continue;
+
+            const bool strong = cand[i].level > vLoudLin_
+                             || cand[i].prominence > thresholdFor (cand[i].freq, hardThresholdDb()) + 6.0f;
+            if (covered && ! strong) continue;
 
             int slot = -1;
             for (int k = 0; k < kFastNotches; ++k) if (! fast_[k].active) { slot = k; break; }
