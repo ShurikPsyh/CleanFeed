@@ -577,7 +577,8 @@ public:
                             x += mix_[n] * (yn - x);
                         }
 
-                x *= makeup;
+                lim.makeupSm += 0.001f * (makeup - lim.makeupSm);
+                x *= lim.makeupSm;
 
                 if (useBroadband)
                 {
@@ -792,6 +793,7 @@ private:
         float gain   = 1.0f;
         float bbGain = 1.0f;
         float bbGainDb = 0.0f;
+        float makeupSm = 1.0f;
         float bbDuckDb = 0.0f;
     };
 
@@ -863,6 +865,7 @@ private:
     int    peakHistCount_ = 0;
     int    peakHistPos_ = 0;
     float  instantDb_ = -60.0f;
+    int    medianTick_ = 0;
     bool   smart_       = false;   // experimental isolation/comb detector
     bool   capturing_   = false;   // ring-out phase: acquire and fix every mode
     bool   capturedOnce_ = false;  // fast tier is armed only after a ring-out
@@ -966,13 +969,14 @@ private:
 
     float depthGainDb() const
     {
-        return -60.0f * depth_;      // 0 % = no cut at all, 100 % = −60 dB
+        return -36.0f * depth_;      // 0 % = no cut at all, 100 % = −36 dB
     }
 
     // Extra feedback-driven reduction on top of the limiter ceiling.
     float broadbandAmountDb() const
     {
-        const float full = 16.0f * depth_;      // 0 % = no ducking either
+        // Independent of Depth: the safety duck is its own tool.
+        const float full = 12.0f;
         return (mode_ == Hybrid) ? full * 0.35f : full;
     }
 
@@ -988,16 +992,19 @@ private:
         peakHistPos_ = (peakHistPos_ + 1) % kPeakHist;
         peakHistCount_ = std::min (peakHistCount_ + 1, kPeakHist);
 
-        const int win = std::max (4, std::min (kPeakHist,
-                     (int) (0.7 * fs_ / (double) std::max (1, blockSamples))));
-        const int n = std::min (peakHistCount_, win);
-        for (int i = 0; i < n; ++i)
+        if ((++medianTick_ % 16) == 0 || peakHistCount_ < 16)
         {
-            const int idx = (peakHistPos_ - n + i + kPeakHist * 2) % kPeakHist;
-            medianScratch_[i] = peakHist_[idx];
+            const int win = std::max (4, std::min (kPeakHist,
+                         (int) (0.7 * fs_ / (double) std::max (1, blockSamples))));
+            const int n = std::min (peakHistCount_, win);
+            for (int i = 0; i < n; ++i)
+            {
+                const int idx = (peakHistPos_ - n + i + kPeakHist * 2) % kPeakHist;
+                medianScratch_[i] = peakHist_[idx];
+            }
+            std::nth_element (medianScratch_, medianScratch_ + n / 2, medianScratch_ + n);
+            instantDb_ = medianScratch_[n / 2];
         }
-        std::nth_element (medianScratch_, medianScratch_ + n / 2, medianScratch_ + n);
-        instantDb_ = medianScratch_[n / 2];
 
         // Freeze while feedback is being confirmed: the howl must not raise
         // its own detection threshold.
@@ -1954,7 +1961,7 @@ private:
         }
 
         const long  holdFrames = (long) (0.10 * fs_ / kHop);
-        const float relInc     = (float) kHop / (float) (fs_ * 0.25);   // 250 ms
+        const float relInc     = (float) kHop / (float) (fs_ * 0.60);   // 600 ms
 
         for (auto& m : softMem_)
             if (m.used && (frameCount_ - m.lastSeen) > (long) (5.0 * fs_ / kHop))
