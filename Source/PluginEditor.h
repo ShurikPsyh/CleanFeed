@@ -102,6 +102,8 @@ public:
         const bool on = b.getToggleState();
 
         juce::Colour fill = on ? juce::Colour (0xff4a3f2c) : juce::Colour (kPanel);
+        const auto blink = b.getProperties()["blinkColour"];
+        if (blink.isInt()) fill = juce::Colour ((juce::uint32) (int) blink);
         if (down) fill = fill.brighter (0.12f);
         else if (over) fill = fill.brighter (0.06f);
 
@@ -163,7 +165,7 @@ private:
 
     juce::Slider depth, hold, output, mix;
     juce::Slider softThr, hardThr, staticThr, fastThr;
-    juce::Slider bbThr, bbAtk, bbRel;
+    juce::Slider bbThr, bbAtk, bbRel, duckThr, duckDepth;
 
     juce::TextButton sensBtn { "SENS" };
     juce::TextButton bbBtn   { "BROADBAND" };
@@ -180,7 +182,7 @@ private:
     juce::TextButton   clearStaticButton { "Clear static" };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
-        aDepth, aHold, aOut, aMix, aSoft, aHard, aStatic, aFast, aBbThr, aBbAtk, aBbRel;
+        aDepth, aHold, aOut, aMix, aSoft, aHard, aStatic, aFast, aBbThr, aBbAtk, aBbRel, aDuckThr, aDuckDepth;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         aBypass, aHum, aLock, aHp, aLive, aSmart, aCapture;
 
@@ -188,7 +190,10 @@ private:
     juce::Rectangle<int> spectrumArea, bbGraphArea;
     std::unique_ptr<NotchListPanel> listPanel_;
 
+    int  bbBlinkTick_ = 0;
     bool bbBlink_ = false;
+    bool bbWasActive_ = false;
+    bool bbBtnWasActive_ = false;
     bool sensOpen_ = false;
     bool bbOpen_   = false;
     bool listOpen_ = false;

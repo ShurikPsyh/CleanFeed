@@ -33,6 +33,14 @@ CleanFeedProcessor::createParameterLayout()
         NormalisableRange<float> (0.0f, 30.0f, 0.1f), 4.0f));
 
     layout.add (std::make_unique<AudioParameterFloat> (
+        ID_DUCK_THR, "Duck threshold",
+        NormalisableRange<float> (-60.0f, 0.0f, 0.5f), -40.0f));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ID_DUCK_DEPTH, "Duck depth",
+        NormalisableRange<float> (0.0f, 18.0f, 0.5f), 12.0f));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
         ID_BB_THR, "Limiter threshold",
         NormalisableRange<float> (-24.0f, 0.0f, 0.1f), 0.0f));
 
@@ -122,6 +130,8 @@ void CleanFeedProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     engine.setBroadbandThrDb    (apvts.getRawParameterValue (ID_BB_THR)->load());
     engine.setBroadbandAttack   (apvts.getRawParameterValue (ID_BB_ATTACK)->load());
     engine.setBroadbandRelease  (apvts.getRawParameterValue (ID_BB_RELEASE)->load());
+    engine.setDuckThresholdDb   (apvts.getRawParameterValue (ID_DUCK_THR)->load());
+    engine.setDuckDepthDb       (apvts.getRawParameterValue (ID_DUCK_DEPTH)->load());
     engine.setDepth       (apvts.getRawParameterValue (ID_DEPTH)->load() * 0.01f);
     engine.setHoldMinutes (5.0f * std::pow (120.0f, apvts.getRawParameterValue (ID_HOLD)->load()));
     engine.setOutputTrimDb (apvts.getRawParameterValue (ID_OUTPUT)->load());
@@ -158,6 +168,8 @@ void CleanFeedProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     hardNotches_.store (engine.getHardNotchCount());
     fastNotches_.store (engine.getFastNotchCount());
     bbReduction_.store (engine.getBroadbandReductionDb());
+    duckReduction_.store (engine.getDuckReductionDb());
+    limiterReduction_.store (engine.getLimiterReductionDb());
 
     float peak = 0.0f;
     for (int ch = 0; ch < nch; ++ch)

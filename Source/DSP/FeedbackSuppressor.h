@@ -339,6 +339,10 @@ public:
     void setFixedQ      (float q) { fixedQ_ = q; }   // 0 = automatic
     void setHoldMinutes (float m) { holdMinutes_ = std::max (0.1f, m); }
     void setOutputTrimDb (float db) { trimDb_ = db; }
+    void setDuckThresholdDb (float db) { duckThrDb_   = std::max (-60.0f, std::min (0.0f, db)); }
+    void setDuckDepthDb     (float db) { duckDepthDb_ = std::max (0.0f,   std::min (18.0f, db)); }
+    float getDuckReductionDb()    const noexcept { return duckReductionDb_; }
+    float getLimiterReductionDb() const noexcept { return limiterReductionDb_; }
     void setMix (float v) { blend_ = std::max (0.0f, std::min (1.0f, v)); }
     void setBroadbandThrDb   (float db) { bbThrDb_     = std::max (-24.0f, std::min (0.0f, db)); }
     void setBroadbandAttack  (float ms) { bbAttackMs_  = std::max (0.0f, std::min (100.0f, ms)); recomputeBbCoefs(); }
@@ -606,11 +610,15 @@ public:
         }
 
         {
-            float worst = 0.0f;
+            float worstGain = 0.0f, worstDuck = 0.0f;
             for (int ch = 0; ch < nch; ++ch)
-                worst = std::min (worst, limiterState_[(size_t) ch].bbGainDb
-                                        + limiterState_[(size_t) ch].bbDuckDb);
-            bbReductionDb_ = -worst;
+            {
+                worstGain = std::min (worstGain, limiterState_[(size_t) ch].bbGainDb);
+                worstDuck = std::min (worstDuck, limiterState_[(size_t) ch].bbDuckDb);
+            }
+            limiterReductionDb_ = -worstGain;
+            duckReductionDb_    = -worstDuck;
+            bbReductionDb_      = -std::min (worstGain, worstDuck);
         }
 
         // Update the compensation once per block from the level ratio.
@@ -930,6 +938,11 @@ private:
     float bbReleaseMs_ = 200.0f;
     float bbDuckTargetDb_ = 0.0f;
     float bbReductionDb_ = 0.0f;
+    float duckThrDb_   = -40.0f;
+    float duckDepthDb_ = 12.0f;
+    float lastFeedbackLevel_ = 0.0f;
+    float duckReductionDb_ = 0.0f;
+    float limiterReductionDb_ = 0.0f;
     float bbAttackCoef_  = 0.5f;
     float bbReleaseCoef_ = 0.001f;
 
@@ -983,12 +996,7 @@ private:
     }
 
     // Extra feedback-driven reduction on top of the limiter ceiling.
-    float broadbandAmountDb() const
-    {
-        // Independent of Depth: the safety duck is its own tool.
-        const float full = 12.0f;
-        return (mode_ == Hybrid) ? full * 0.35f : full;
-    }
+    float broadbandAmountDb() const { return duckDepthDb_; }
 
     // Fast attack / slow decay level reference. A break in the programme
     // (announcement, talking between songs) holds the reference instead of
@@ -1058,7 +1066,8 @@ private:
         if (mode_ == Notch || ! duckAllowed) { bbDuckTargetDb_ = 0.0f; return; }
         const long holdFrames = (long) (0.9 * fs_ / kHop);
         const bool present = (frameCount_ - lastFeedbackFrame_) < holdFrames;
-        bbDuckTargetDb_ = present ? -broadbandAmountDb() : 0.0f;
+        const bool loudEnough = lastFeedbackLevel_ > std::pow (10.0f, duckThrDb_ / 20.0f);
+        bbDuckTargetDb_ = (present && loudEnough) ? -duckDepthDb_ : 0.0f;
     }
 
     void recomputeBbCoefs()
@@ -1464,7 +1473,12 @@ private:
         }
 
         if (numConfirmed > 0)
+        {
             lastFeedbackFrame_ = frameCount_;
+            float lv = 0.0f;
+            for (int i = 0; i < numConfirmed; ++i) lv = std::max (lv, confirmed[i].level);
+            lastFeedbackLevel_ = lv;
+        }
 
         if (capturing_)
             detectBroadHumps();

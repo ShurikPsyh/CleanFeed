@@ -69,6 +69,8 @@ public:
 
     float getActivity()      const noexcept { return activity_.load(); }
     float getBroadbandReduction() const noexcept { return bbReduction_.load(); }
+    float getDuckReduction()      const noexcept { return duckReduction_.load(); }
+    float getLimiterReduction()   const noexcept { return limiterReduction_.load(); }
     float getInputLevel()    const noexcept { return inputLevel_.load(); }
     int   getActiveNotches() const noexcept { return notches_.load(); }
     int   getSoftNotches()   const noexcept { return softNotches_.load(); }
@@ -82,6 +84,8 @@ public:
     static constexpr const char* ID_BB_THR      = "bbthr";
     static constexpr const char* ID_BB_ATTACK   = "bbattack";
     static constexpr const char* ID_BB_RELEASE  = "bbrelease";
+    static constexpr const char* ID_DUCK_THR    = "duckthr";
+    static constexpr const char* ID_DUCK_DEPTH  = "duckdepth";
     static constexpr const char* ID_DEPTH       = "depth";
     static constexpr const char* ID_HOLD        = "hold";
     static constexpr const char* ID_OUTPUT      = "output";
@@ -109,6 +113,8 @@ private:
     std::atomic<int>   staticNotches_{ 0 };
     std::atomic<int>   hardNotches_ { 0 };
     std::atomic<float> bbReduction_ { 0.0f };
+    std::atomic<float> duckReduction_ { 0.0f };
+    std::atomic<float> limiterReduction_ { 0.0f };
     std::atomic<bool>  clearRequest_ { false };
     std::atomic<bool>  clearHardRequest_ { false };
     std::atomic<bool>  clearStaticRequest_ { false };

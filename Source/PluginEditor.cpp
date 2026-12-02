@@ -359,6 +359,10 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     configureKnob (bbThr, "THRESH", -24.0, 0.0, -12.0, " dB");
     configureKnob (bbAtk, "ATTACK", 0.0, 100.0, 10.0, " ms");
     configureKnob (bbRel, "RELEASE", 40.0, 1000.0, 200.0, " ms");
+    configureKnob (duckThr,   "DUCK THR",  -60.0, 0.0, -40.0, " dB");
+    configureKnob (duckDepth, "DUCK DEPTH",  0.0, 18.0, 12.0, " dB");
+    duckThr.setNumDecimalPlacesToDisplay (0);
+    duckDepth.setNumDecimalPlacesToDisplay (0);
     bbAtk.setNumDecimalPlacesToDisplay (0);
     bbRel.setNumDecimalPlacesToDisplay (0);
     bbThr.setTooltip ("Limiter ceiling: signal above this level is reduced");
@@ -372,7 +376,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
         addChildComponent (*k);
         k->setVisible (false);
     }
-    for (auto* k : { &bbThr, &bbAtk, &bbRel })
+    for (auto* k : { &bbThr, &bbAtk, &bbRel, &duckThr, &duckDepth })
     {
         addChildComponent (*k);
         k->setVisible (false);
@@ -400,6 +404,10 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
                  (apvts, CleanFeedProcessor::ID_BB_ATTACK, bbAtk);
     aBbRel = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
                  (apvts, CleanFeedProcessor::ID_BB_RELEASE, bbRel);
+    aDuckThr   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                     (apvts, CleanFeedProcessor::ID_DUCK_THR, duckThr);
+    aDuckDepth = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
+                     (apvts, CleanFeedProcessor::ID_DUCK_DEPTH, duckDepth);
 
     for (auto* b : { &sensBtn, &bbBtn, &listBtn, &liveBtn, &smartBtn, &capBtn })
     {
@@ -498,26 +506,32 @@ void CleanFeedEditor::updateWindow()
     bbThr.setVisible (bbOpen_);
     bbAtk.setVisible (bbOpen_);
     bbRel.setVisible (bbOpen_);
+    duckThr.setVisible (bbOpen_);
+    duckDepth.setVisible (bbOpen_);
     listPanel_->setVisible (listOpen_);
 
     setSize (w, h);
     resized();
-    // gentle blink on the BROADBAND button when the safety duck/limiter works
+    // Whole-button blink: green = duck, red = limiter. Toggles every 4 ticks.
     {
-        const float red = proc.getBroadbandReduction();
-        if (red > 0.5f)
+        const float lim = proc.getLimiterReduction();
+        const float dck = proc.getDuckReduction();
+        const bool active = (lim > 0.5f) || (dck > 0.5f);
+
+        if (++bbBlinkTick_ >= 4) { bbBlinkTick_ = 0; bbBlink_ = ! bbBlink_; }
+
+        if (active && bbBlink_)
         {
-            bbBlink_ = ! bbBlink_;
-            bbBtn.setColour (juce::TextButton::textColourOffId,
-                             bbBlink_ ? juce::Colour (kAmber) : juce::Colour (kCream));
-            bbBtn.repaint();
+            const juce::uint32 c = (lim > 0.5f) ? 0xcc5a2b2b : 0xcc2e5a3a;
+            bbBtn.getProperties().set ("blinkColour", (int) c);
         }
-        else if (bbBlink_)
-        {
-            bbBlink_ = false;
-            bbBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (kCream));
+        else
+            bbBtn.getProperties().remove ("blinkColour");
+
+        if (bbBtnWasActive_ != (active && bbBlink_) || active != bbWasActive_)
             bbBtn.repaint();
-        }
+        bbWasActive_ = active;
+        bbBtnWasActive_ = (active && bbBlink_);
     }
 
     if (listOpen_) listPanel_->refresh();
@@ -587,12 +601,14 @@ void CleanFeedEditor::resized()
     {
         area.removeFromTop (4);
         auto panel = area.removeFromTop (112);
-        auto knobs = panel.removeFromLeft (panel.getWidth() - 210);
+        auto knobs = panel.removeFromLeft (panel.getWidth() - 190);
         knobs.removeFromTop (13);                 // caption strip
-        const int kw = knobs.getWidth() / 3;
-        bbThr.setBounds (knobs.removeFromLeft (kw).reduced (2, 0));
-        bbAtk.setBounds (knobs.removeFromLeft (kw).reduced (2, 0));
-        bbRel.setBounds (knobs.reduced (2, 0));
+        const int kw = knobs.getWidth() / 5;
+        bbThr.setBounds     (knobs.removeFromLeft (kw).reduced (1, 0));
+        bbAtk.setBounds     (knobs.removeFromLeft (kw).reduced (1, 0));
+        bbRel.setBounds     (knobs.removeFromLeft (kw).reduced (1, 0));
+        duckThr.setBounds   (knobs.removeFromLeft (kw).reduced (1, 0));
+        duckDepth.setBounds (knobs.reduced (1, 0));
         bbGraphArea = panel.reduced (4);
     }
 
@@ -645,7 +661,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
     {
         g.setColour (juce::Colour (kDim));
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-        for (auto* s : { &bbThr, &bbAtk, &bbRel })
+        for (auto* s : { &bbThr, &bbAtk, &bbRel, &duckThr, &duckDepth })
             g.drawText (s->getName(), s->getX(), s->getY() - 13, s->getWidth(), 12,
                         juce::Justification::centred);
         paintLimiterGraph (g);
@@ -655,7 +671,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.17", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.18", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 
@@ -908,22 +924,26 @@ void CleanFeedEditor::timerCallback()
         humButton.repaint();
     }
 
-    // gentle blink on the BROADBAND button when the safety duck/limiter works
+    // Whole-button blink: green = duck, red = limiter. Toggles every 4 ticks.
     {
-        const float red = proc.getBroadbandReduction();
-        if (red > 0.5f)
+        const float lim = proc.getLimiterReduction();
+        const float dck = proc.getDuckReduction();
+        const bool active = (lim > 0.5f) || (dck > 0.5f);
+
+        if (++bbBlinkTick_ >= 4) { bbBlinkTick_ = 0; bbBlink_ = ! bbBlink_; }
+
+        if (active && bbBlink_)
         {
-            bbBlink_ = ! bbBlink_;
-            bbBtn.setColour (juce::TextButton::textColourOffId,
-                             bbBlink_ ? juce::Colour (kAmber) : juce::Colour (kCream));
-            bbBtn.repaint();
+            const juce::uint32 c = (lim > 0.5f) ? 0xcc5a2b2b : 0xcc2e5a3a;
+            bbBtn.getProperties().set ("blinkColour", (int) c);
         }
-        else if (bbBlink_)
-        {
-            bbBlink_ = false;
-            bbBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (kCream));
+        else
+            bbBtn.getProperties().remove ("blinkColour");
+
+        if (bbBtnWasActive_ != (active && bbBlink_) || active != bbWasActive_)
             bbBtn.repaint();
-        }
+        bbWasActive_ = active;
+        bbBtnWasActive_ = (active && bbBlink_);
     }
 
     if (listOpen_) listPanel_->refresh();
