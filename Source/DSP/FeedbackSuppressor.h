@@ -990,9 +990,12 @@ private:
         return -2.5f * depth_;      // gentle: never deeper than 2.5 dB
     }
 
+    // Notch depth at the centre. 0 % = no cut at all, 100 % = −18 dB for a
+    // hard or fast notch. The static tier applies kStaticDepthFactor (×0.65),
+    // and every repeat detection adds another −6 dB, at most twice.
     float depthGainDb() const
     {
-        return -36.0f * depth_;      // 0 % = no cut at all, 100 % = −36 dB
+        return -18.0f * depth_;
     }
 
     // Extra feedback-driven reduction on top of the limiter ceiling.
@@ -1390,8 +1393,16 @@ private:
         // sometimes mis-classified harmonic content.
 
         // Remember musical fundamentals so their overtones are protected too.
+        // With Smart on, the explicit harmonic/isolation checks already shield
+        // music, so the reference net is kept high-confidence: only a stable
+        // candidate may become a reference. An attack transient can land on
+        // any frequency, and remembering it would shadow a real howl sitting
+        // within 2.5 % of it for seconds. With Smart off this net is the main
+        // music protection, so it stays as sensitive as before.
+        const int musicalMinAge = (int) (0.04 * fs_ / kHop);   // ≈ 40 ms
         for (int i = 0; i < numCand && ! capturing_; ++i)
         {
+            if (smart_ && cand[i].age < musicalMinAge) continue;
             int cm = 0;
             if (! hasHarmonics (cand[i].freq)
                 && ! harmonicSeries (cand[i].freq, cand[i].level, cm)) continue;
@@ -1405,7 +1416,7 @@ private:
             if (slot >= 0) musical_[slot] = MusicalRef { cand[i].freq, frameCount_, true };
         }
         for (auto& m : musical_)
-            if (m.used && (frameCount_ - m.lastSeen) > (long) (4.0 * fs_ / kHop)) m.used = false;
+            if (m.used && (frameCount_ - m.lastSeen) > (long) (1.0 * fs_ / kHop)) m.used = false;
 
         auto explainedByMusical = [this] (float freq)
         {
@@ -2331,7 +2342,12 @@ private:
             f.active   = true;
             f.id       = nextId_++;
             f.freq     = cand[i].freq;
-            f.q        = std::max (20.0f, std::min (40.0f, cand[i].qEst));
+            // Narrow in the mids/highs, but never narrower than ~15 Hz below
+            // ~600 Hz: at 180-200 Hz a Q=40 notch is 5-10 Hz, less than one
+            // 4096-pt FFT bin (11.7 Hz), so it could miss a drifting mode.
+            const float qLo = std::max (6.0f, std::min (20.0f, cand[i].freq / 20.0f));
+            const float qHi = std::min (40.0f, std::max (qLo, cand[i].freq / 15.0f));
+            f.q        = std::max (qLo, std::min (qHi, cand[i].qEst));
             f.depth    = 0.0f;
             f.lastSeen = frameCount_;
         }

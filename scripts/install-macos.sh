@@ -2,11 +2,13 @@
 # ============================================================================
 # CleanFeed — macOS Installer
 # Копирует собранные CleanFeed.vst3 и CleanFeed.component в системные папки.
+# AU обновляется через ditto: папка Components принадлежит root, и rm -rf там
+# требует sudo; ditto обновляет существующий бандл на месте.
 # ============================================================================
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-ART="${PROJECT_DIR}/Build/CleanFeed_artefacts/Release"
+ART="${CLEANFEED_ART:-${PROJECT_DIR}/Build/CleanFeed_artefacts/Release}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; YELLOW='\033[1;33m'; NC='\033[0m'
 
@@ -17,7 +19,7 @@ AU_DST="/Library/Audio/Plug-Ins/Components/CleanFeed.component"
 
 echo ""
 echo "╔═══════════════════════════════════════════════╗"
-echo "║      CleanFeed — macOS Installer v1.0.0      ║"
+echo "║        CleanFeed — macOS Installer           ║"
 echo "╚═══════════════════════════════════════════════╝"
 echo ""
 
@@ -27,18 +29,13 @@ if [ ! -d "$VST3_SRC" ] && [ ! -d "$AU_SRC" ]; then
     exit 1
 fi
 
-# Папки плагинов обычно 777, поэтому sudo не требуется.
-# Если прав не хватает — используем sudo.
-need_sudo() { [ ! -w "$1" ]; }
-SUDO=""
-[ -d /Library/Audio/Plug-Ins/VST3 ] && need_sudo /Library/Audio/Plug-Ins/VST3 && SUDO="sudo"
-
 install_bundle() {
     local src="$1" dst="$2" label="$3"
     [ -d "$src" ] || { echo -e "${YELLOW}⚠ ${label}: не найден, пропуск${NC}"; return 0; }
     echo -e "${CYAN}▶ Установка ${label}...${NC}"
-    $SUDO rm -rf "$dst"
-    $SUDO cp -R "$src" "$dst"
+    if ! ditto "$src" "$dst" 2>/dev/null; then
+        sudo ditto "$src" "$dst"
+    fi
     echo -e "${GREEN}  ✓ ${dst}${NC}"
 }
 
@@ -57,7 +54,7 @@ OK=0
 if [ "$OK" -eq 1 ]; then
     echo ""
     echo -e "${GREEN}Готово! Перезапустите DAW и ищите CleanFeed в FX → Restoration.${NC}"
-    echo "Проверка AU: auval -v aufx ClnF CfAu"
+    echo "Проверка AU: auval -v aufx ClnF Shrk"
 else
     echo -e "${RED}✖ Ничего не установлено.${NC}"
     exit 1

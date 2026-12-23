@@ -70,6 +70,14 @@ struct Options
     bool   smart       = false;
     float  depth       = 0.9f;
     float  holdMinutes = 5.0f;
+    // Per-scenario overrides used by the tier-isolation tests.
+    bool   live        = false;
+    bool   captureOn   = false;
+    double captureOffAt = 0.0;
+    float  softThr     = 14.4f;
+    float  hardThr     = 6.3f;
+    float  staticThr   = 5.6f;
+    float  fastThr     = 4.0f;
 };
 
 struct Result
@@ -80,6 +88,7 @@ struct Result
     float  notchFreq[16] {};
     float  notchQ[16] {};
     int    hardCount = 0, staticCount = 0, softCount = 0;
+    int    fastCount = 0, fastSeen = 0;   // fastSeen = peak active count during the run
     float  hardF[8] {}, staticF[8] {}, softF[8] {};
 };
 
@@ -87,14 +96,17 @@ static Result runScenario (const Options& o, double fs = 48000.0)
 {
     dsp::FeedbackSuppressor sup;
     sup.prepare (fs, 512, 1);
-    sup.setSoftThresholdDb   (14.4f);
-    sup.setHardThresholdDb   (6.3f);
-    sup.setStaticThresholdDb (5.6f);
+    sup.setSoftThresholdDb   (o.softThr);
+    sup.setHardThresholdDb   (o.hardThr);
+    sup.setStaticThresholdDb (o.staticThr);
+    sup.setFastThresholdDb   (o.fastThr);
+    sup.setLiveMode (o.live);
     sup.setSmartDetector (o.smart);
     sup.setDepth (o.depth);
     sup.setHoldMinutes (o.holdMinutes);
     sup.setMode (o.mode);
     sup.setBypass (o.bypass);
+    if (o.captureOn) sup.setCapture (true);
 
     Room room;
     room.init (fs, o.delay, o.nSources, o.freqs, 14.0, o.modeGainDb, o.loopGain);
@@ -108,7 +120,8 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     const int tailStart = total - (int) (fs * 0.5);
 
     float prevOut = 0.0f;
-    bool retuned = false, killed = false;
+    bool retuned = false, killed = false, capOff = false;
+    int  maxFast = 0;
 
     for (int n = 0; n < total; ++n)
     {
@@ -121,6 +134,12 @@ static Result runScenario (const Options& o, double fs = 48000.0)
         {
             room.loopGain = 0.0f;
             killed = true;
+        }
+        if (o.captureOn && ! capOff && o.captureOffAt > 0.0
+            && n >= (int) (fs * o.captureOffAt))
+        {
+            sup.setCapture (false);   // ring-out finished: the bank locks
+            capOff = true;
         }
 
         float src = 0.0f;
@@ -145,6 +164,7 @@ static Result runScenario (const Options& o, double fs = 48000.0)
 
         const float out = mic;
         prevOut = out;
+        if ((n & 255) == 0) maxFast = std::max (maxFast, sup.getFastNotchCount());
 
         if (n > tailStart)
         {
@@ -163,6 +183,8 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     r.hardCount   = sup.getHardNotchCount();
     r.staticCount = sup.getStaticNotchCount();
     r.softCount   = sup.getSoftNotchCount();
+    r.fastCount   = sup.getFastNotchCount();
+    r.fastSeen    = maxFast;
     sup.getHardNotchFreqs   (r.hardF, 8);
     sup.getStaticNotchFreqs (r.staticF, 8);
     sup.getSoftNotchFreqs   (r.softF, 6);
@@ -200,12 +222,15 @@ static void report (const char* name, const Result& byp, const Result& act,
     }
 }
 
-int main()
+int main (int argc, char** argv)
 {
-    printf ("=== CleanFeed feedback-suppression test ===\n");
+    const bool liveMode = argc > 1 && argv[1][0] == 'l';
+    printf ("=== CleanFeed feedback-suppression test (%s) ===\n",
+            liveMode ? "LIVE" : "STUDIO");
 
     Options base;
     base.bypass = true;
+    base.live = liveMode;
 
     // --- 1. single howl, notch mode --------------------------------------
     {
@@ -307,6 +332,72 @@ int main()
         else
         {
             printf ("  FAIL: notch did not narrow\n");
+            ++failures;
+        }
+    }
+
+    // --- 9. static tier alone (LIVE, hard/fast OFF, Notch mode) ------------
+    if (liveMode)
+    {
+        Options b = base;
+        b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        b.live = true;
+        b.hardThr = 30.0f; b.fastThr = 30.0f;
+        b.seconds = 3.0;
+        Options a = b; a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        report ("[static] LIVE, hard/fast OFF — static tier only @ 1000 Hz", byp, act, 20.0);
+        printf ("  tiers: hard=%d static=%d soft=%d fastPeak=%d\n",
+                act.hardCount, act.staticCount, act.softCount, act.fastSeen);
+        if (act.staticCount < 1 || act.hardCount != 0)
+        {
+            printf ("  FAIL: expected a static notch and no hard notch\n");
+            ++failures;
+        }
+    }
+
+    // --- 10. fast tier alone (LIVE: ring-out armed, then hard/static OFF) ---
+    if (liveMode)
+    {
+        Options b = base;
+        b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        b.live = true;
+        b.captureOn = true; b.captureOffAt = 0.5;
+        b.hardThr = 30.0f; b.staticThr = 30.0f;
+        b.seconds = 3.0;
+        Options a = b; a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        report ("[fast] LIVE, capture armed then hard/static OFF — fast tier only @ 1000 Hz",
+                byp, act, 20.0);
+        printf ("  tiers: hard=%d static=%d soft=%d fastPeak=%d\n",
+                act.hardCount, act.staticCount, act.softCount, act.fastSeen);
+        if (act.fastSeen < 1 || act.hardCount != 0 || act.staticCount != 0)
+        {
+            printf ("  FAIL: expected only the fast tier to act\n");
+            ++failures;
+        }
+    }
+
+    // --- 11. CAPTURE locks the ring-out bank; a new howl is still caught ----
+    if (liveMode)
+    {
+        Options b = base;
+        b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        b.live = true;
+        b.captureOn = true; b.captureOffAt = 1.0;
+        b.seconds = 4.0;
+        b.retuneAt = 1.5; b.retuneFreq = 3000.0;
+        Options a = b; a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        report ("[capture] LIVE ring-out @ 1000 Hz, then new howl @ 3000 Hz", byp, act, 20.0);
+        printf ("  tiers: hard=%d static=%d soft=%d fastPeak=%d\n",
+                act.hardCount, act.staticCount, act.softCount, act.fastSeen);
+        bool held1000 = false;
+        for (int i = 0; i < act.hardCount; ++i)
+            if (std::abs (act.hardF[i] - 1000.0f) < 80.0f) held1000 = true;
+        if (act.hardCount < 1 || ! held1000)
+        {
+            printf ("  FAIL: capture notch at ~1000 Hz did not stay in the bank\n");
             ++failures;
         }
     }
