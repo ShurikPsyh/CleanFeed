@@ -78,6 +78,7 @@ struct Options
     float  hardThr     = 6.3f;
     float  staticThr   = 5.6f;
     float  fastThr     = 4.0f;
+    double lockAt      = 0.0;     // press Lock at this time
 };
 
 struct Result
@@ -120,7 +121,7 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     const int tailStart = total - (int) (fs * 0.5);
 
     float prevOut = 0.0f;
-    bool retuned = false, killed = false, capOff = false;
+    bool retuned = false, killed = false, capOff = false, lockApplied = false;
     int  maxFast = 0;
 
     for (int n = 0; n < total; ++n)
@@ -140,6 +141,11 @@ static Result runScenario (const Options& o, double fs = 48000.0)
         {
             sup.setCapture (false);   // ring-out finished: the bank locks
             capOff = true;
+        }
+        if (o.lockAt > 0.0 && ! lockApplied && n >= (int) (fs * o.lockAt))
+        {
+            sup.setLocked (true);
+            lockApplied = true;
         }
 
         float src = 0.0f;
@@ -400,6 +406,25 @@ int main (int argc, char** argv)
             printf ("  FAIL: capture notch at ~1000 Hz did not stay in the bank\n");
             ++failures;
         }
+    }
+
+    // --- 12. Lock must not freeze Soft (soft stays dynamic) -----------------
+    if (liveMode)
+    {
+        Options a = base;
+        a.freqs[0] = 1000.0; a.delay = 48; a.mode = 0; a.live = true;
+        a.hardThr = 30.0f; a.staticThr = 30.0f; a.fastThr = 30.0f;  // soft only
+        a.seconds = 4.0; a.killAt = 2.0; a.lockAt = 1.0;
+        a.bypass = false;
+        auto r = runScenario (a);
+        printf ("\n[lock] LIVE, soft only; Lock on at 1 s, howl stops at 2 s\n");
+        printf ("  remaining notches: %d  soft: %d\n", r.notches, r.softCount);
+        if (r.notches != 0 || r.softCount != 0)
+        {
+            printf ("  FAIL: soft notch was frozen by Lock\n");
+            ++failures;
+        }
+        else printf ("  OK: soft notch released (Lock does not freeze soft)\n");
     }
 
     printf ("\n%s\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED");

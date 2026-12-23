@@ -126,11 +126,15 @@ public:
         if (std::abs (freq.getValue() - (double) n.freq) > 0.5
             && ! (dragging_ && freq.isMouseButtonDown()))
             freq.setValue (n.freq, juce::dontSendNotification);
-        lock.setToggleState (n.locked, juce::dontSendNotification);
-        palm.setToggleState (n.manual, juce::dontSendNotification);
+        // Soft and Fast always stay dynamic: only Hard/Static can be locked.
+        // Fast has no manual mode; Hard/Static/Soft can be pinned by hand.
+        const bool canLock   = (type == 0 || type == 1);
+        const bool canManual = (type != 3);
+        lock.setToggleState (canLock && n.locked, juce::dontSendNotification);
+        palm.setToggleState (canManual && n.manual, juce::dontSendNotification);
         freq.setEnabled (true);
-        lock.setEnabled (true);
-        palm.setEnabled (true);
+        lock.setEnabled (canLock);
+        palm.setEnabled (canManual);
         freq.setVisible (true);
         lock.setVisible (true);
         palm.setVisible (true);
@@ -671,7 +675,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.19", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.20", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 

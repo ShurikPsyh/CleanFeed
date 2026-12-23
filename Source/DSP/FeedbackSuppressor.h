@@ -692,8 +692,10 @@ private:
 
         if (c.kind == CmdLockAll)
         {
+            // Only the permanent Hard/Static bank can be locked. Soft and Fast
+            // are dynamic by design: Lock must never freeze them.
             for (auto& n : notches_) if (n.active) n.locked = (c.flag != 0);
-            for (auto& n : soft_)    if (n.active) n.locked = (c.flag != 0);
+            for (auto& s : soft_) s.locked = false;
             return;
         }
 
@@ -708,8 +710,9 @@ private:
         }
         else if (c.kind == CmdSetLock)
         {
+            // Soft and Fast rows cannot be locked individually either.
             if (nt != nullptr) nt->locked = (c.flag != 0);
-            if (sn != nullptr) sn->locked = (c.flag != 0);
+            if (sn != nullptr) sn->locked = false;
         }
         else if (c.kind == CmdSetManual)
         {

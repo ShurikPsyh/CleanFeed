@@ -33,7 +33,7 @@ the safety limiter remains.
 | **MIX** | 0…100 %, default 100 % | Dry/processed blend (smoothed); does not affect detection. |
 | **50 Hz** | on/off | Fixed 50 Hz notch at −44 dB, independent of DEPTH. Disabled while HP 100 Hz is on. |
 | **HP 100 Hz** | on/off | 4th-order high-pass (24 dB/oct) before the chain. |
-| **Lock** | on/off | Freezes every active notch slot (Hard, Static and Soft); Fast stays dynamic. Leaving CAPTURE locks Hard/Static only. |
+| **Lock** | on/off | Freezes the Hard/Static bank; Soft and Fast always stay dynamic. Leaving CAPTURE also locks Hard/Static only. |
 | **Clear hard / Clear static** | — | Separate resets; soft notches are never cleared. |
 | **Mode** | Notch / Broadband / Hybrid | Default Hybrid. |
 | **LIVE** | on/off, default on | Faster triggers, Static/Fast tiers, duck in Hybrid. Off = Studio: slower, no Fast/Static, no duck in Hybrid. |
@@ -63,7 +63,7 @@ isolation/harmonic-comb checks.
 
 | Tier | Slots | Depth at DEPTH 100 % | Width | Behaviour |
 |---|---|---|---|---|
-| **Soft** | 8 | ≤ −2.5 dB (scaled by DEPTH) | Q ≈ 5 | ~10 ms attack, 100 ms hold, 600 ms release; always active; not locked by CAPTURE exit |
+| **Soft** | 8 | ≤ −2.5 dB (scaled by DEPTH) | Q ≈ 5 | ~10 ms attack, 100 ms hold, 600 ms release; always active; never locked |
 | **Hard** | 12 | −18 dB (default DEPTH 90 % → −16.2 dB) | Q ≈ 13, automatic | ~50 ms depth ramp, ~4 s release; created in CAPTURE and LIVE; repeat detection adds −6 dB, at most twice → max −30 dB |
 | **Static** | 12 | ×0.65 of Hard (−11.7 dB) | Q ≈ 13, automatic | LIVE: soft saturated for ≥0.8 s, or caught → released → caught within 3 s; can be promoted to Hard; repeats apply |
 | **Fast** | 6 | −18 dB | Q 20–40 above ~600 Hz; bandwidth ≥ ~15 Hz below (Q ≈ 12–13 at 180–200 Hz) | 8 ms attack, 1 s release; LIVE only, after first CAPTURE; may sit on top of a frozen notch when the peak is strong |
@@ -74,10 +74,10 @@ Notes:
   fallback for recurring resonances; when the peak is re-confirmed it moves to Hard.
 - **Fast** is the emergency layer: the only tier that can act on top of a locked bank.
 - The **50 Hz** notch is separate (−44 dB) and independent of DEPTH.
-- Individual notches can be locked or marked **manual** (palm) in the notch table;
-  a manual notch never moves and its slot is never taken over.
-- **Lock** freezes every active notch slot (including soft); leaving CAPTURE locks
-  Hard/Static only. Fast is never locked.
+- Hard/Static notches can be locked individually; a **manual** (palm) notch never
+  moves and its slot is never taken over.
+- **Lock** freezes Hard/Static only; Soft and Fast always stay dynamic. Leaving CAPTURE
+  also locks Hard/Static only.
 - Release: an absent notch fades after HOLD. A peak just outside a notch widens it
   instead of spawning a second notch; notches that converge are merged.
 - **SMART** is experimental and off by default; it tightens music protection but still
@@ -113,10 +113,10 @@ pointers, phosphor-green spectrum.
 
 ---
 
-## Verified performance (3.9.19)
+## Verified performance (3.9.20)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
-STUDIO (LIVE off) and LIVE. 8 scenarios in STUDIO, 11 in LIVE; all pass.
+STUDIO (LIVE off) and LIVE. 8 scenarios in STUDIO, 12 in LIVE; all pass.
 Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
 | Scenario | Result |
@@ -132,9 +132,10 @@ Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 | LIVE, static-only (Hard/Fast OFF) | **+73.7 dB** (hard=0, static=2) |
 | LIVE, fast-only (capture armed, Hard/Static OFF) | **+60.0 dB** (fastPeak=3) |
 | LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.2 dB**; capture notch at 987 Hz stays locked |
+| LIVE, Lock on at 1 s, howl stops at 2 s | soft notch released; Lock does not freeze Soft |
 
 Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
-core); not re-measured for 3.9.19.
+core); not re-measured for 3.9.20.
 
 ---
 
@@ -176,7 +177,7 @@ cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after li
 
 CI (`.github/workflows/build.yml`) builds artifacts on every push:
 **CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
-Open the latest green run → **Artifacts**. No public release of 3.9.19 has been
+Open the latest green run → **Artifacts**. No public release of 3.9.20 has been
 published yet.
 
 ## Project layout
