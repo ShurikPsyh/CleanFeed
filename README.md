@@ -2,8 +2,9 @@
 
 ![build](https://github.com/ShurikPsyh/CleanFeed/actions/workflows/build.yml/badge.svg)
 
-Removes acoustic feedback from a live microphone in real time.
-Zero latency, three processing modes, self-maintaining notch bank.
+Removes acoustic feedback from a live microphone in real time: an adaptive notch bank
+(Soft / Hard / Static / Fast tiers), a broadband safety duck and limiter, all in a purely
+causal IIR path — zero latency. Three processing modes: Notch, Broadband, Hybrid.
 
 ---
 
@@ -11,244 +12,183 @@ Zero latency, three processing modes, self-maintaining notch bank.
 
 | Mode | What it does | When to use |
 |---|---|---|
-| **Notch** | Up to 12 narrow notches (≈1/13 octave). Music is left untouched. | Default — transparent, surgical |
-| **Broadband** | Automatic gain reduction of the whole signal (−6…−16 dB) while feedback is present. | Difficult rooms, unknown mics, “can’t fail” safety |
-| **Hybrid** | Notches **plus** a half-depth broadband safety net. | Worst-case live situations |
+| **Notch** | Notch bank only — no broadband duck. Hard/static notches plus dynamic soft; fast notches are available in LIVE after the first CAPTURE. | Transparent, surgical; stages where broadband ducking is unwanted |
+| **Broadband** | Broadband gain reduction (duck) while feedback is present, plus the limiter. The Hard/Static notch bank is bypassed; Soft/Fast dynamic notches still run. | Difficult rooms, unknown mics, “can’t fail” safety |
+| **Hybrid** (default) | Notches **plus** broadband safety (duck + limiter). | Live sound; default |
 
-Measured on the built plugin with a 1 kHz howl and three music tones:
-
-| Mode | howl @1 kHz | music @440/554/660 |
-|---|---|---|
-| Notch | **−50.4 dB** | −0.03 / −0.07 / −0.16 dB |
-| Broadband | −15.0 dB | −15.0 / −15.0 / −15.0 dB |
-| Hybrid | −57.5 dB | −7.5 dB |
+In Hybrid the duck is active in LIVE and disabled during CAPTURE; in Broadband mode it
+is available regardless. The limiter runs in Broadband and Hybrid; in Notch mode only
+the safety limiter remains.
 
 ---
 
 ## Controls
 
-| Control | Purpose |
-|---|---|
-| **Sensitivity (dB)** | Per-tier prominence threshold, in dB: **SOFT 2…24**, **HARD 0…16**, **STATIC 0…16**. Larger dB = less sensitive. The 95–500 Hz band needs 25 % more, the 2–18 kHz band 30 % less. |
-| **Depth (%)** | 0 % = notches cut nothing, 100 % = full depth. Applies to every notch type. |
-| **Hold** | How long a notch is kept after its peak disappears — **5 min … 10 h**, logarithmic, editable by typing (default 30 min). |
-| **Output** | Manual trim, ±12 dB, to correct the overall level. |
-| **50 Hz** | Dedicated notch at 50 Hz (mains hum), Q 20. |
-| **HP 100 Hz** | 4th-order high-pass (24 dB/oct), applied **before** the notch chain. Disables the 50 Hz notch while on. |
-| **Lock notches** | Freezes every notch currently in the bank; free slots keep working. Individual locks in the notch list can be released one by one. |
-| **Clear hard / Clear static** | Separate resets; soft notches are never cleared. |
-| **Mode** | Notch / Broadband / Hybrid. |
-| **Bypass** | Disables processing (analysis keeps running). |
-| **NOTCHES** | Opens the live notch list (hard → static → soft): frequency can be typed or dragged, each row has its own lock. |
-| **BROADBAND** | Shows the limiter controls: threshold (−24…0 dB), attack (0…100 ms), release (40…1000 ms), with a transfer curve. |
-
-There is **no width knob**: the notch width is automatic (see below).
+| Control | Range / default | Purpose |
+|---|---|---|
+| **SENS** (SOFT / HARD / STATIC / FAST) | 0…30 dB each; defaults 14.4 / 6.3 / 5.6 / 4.0; 30 = OFF | Per-tier prominence threshold. Lower = more sensitive. 95–500 Hz needs 25 % more, 2–18 kHz 30 % less. |
+| **DEPTH** | 0…100 %, default 90 % | Notch depth at the centre. At 100 %: Hard/Fast −18 dB, Static ×0.65 (−11.7 dB), Soft −2.5 dB. 0 % = no cut. |
+| **HOLD** | 5 min … 10 h, logarithmic, default 30 min | How long a notch is kept after its peak disappears. |
+| **OUTPUT** | ±12 dB | Manual output trim. |
+| **MIX** | 0…100 %, default 100 % | Dry/processed blend (smoothed); does not affect detection. |
+| **50 Hz** | on/off | Fixed 50 Hz notch at −44 dB, independent of DEPTH. Disabled while HP 100 Hz is on. |
+| **HP 100 Hz** | on/off | 4th-order high-pass (24 dB/oct) before the chain. |
+| **Lock** | on/off | Freezes every active notch slot (Hard, Static and Soft); Fast stays dynamic. Leaving CAPTURE locks Hard/Static only. |
+| **Clear hard / Clear static** | — | Separate resets; soft notches are never cleared. |
+| **Mode** | Notch / Broadband / Hybrid | Default Hybrid. |
+| **LIVE** | on/off, default on | Faster triggers, Static/Fast tiers, duck in Hybrid. Off = Studio: slower, no Fast/Static, no duck in Hybrid. |
+| **SMART** | on/off, default off | Experimental detector: isolation + harmonic series + music protection. |
+| **CAPTURE** | on/off | Ring-out: fills Hard/Static and locks them on exit. |
+| **Bypass** | on/off | Disables processing; analysis keeps running. |
 
 ---
 
 ## How it works
 
+Signal path (per channel):
+
 ```
-Input ──► [ adaptive notch bank ×12 ] ──► [ broadband gain ] ──► [ limiter ] ──► Output
-                 ▲
-                 │ frequency / Q / depth
-           [ 2048-pt FFT every 128 samples = 2.7 ms ]
+Input → HP 100 Hz → 50 Hz notch → Soft ×8 → Fast ×6 → Hard ×12 / Static ×12
+      → makeup → limiter + duck → safety limiter (~−1 dBFS) → MIX → Output
 ```
 
-## Two-tier suppression
+Analysis: 4096-point FFT every 64 samples (1.3 ms at 48 kHz). Candidates are peaks
+above the tier threshold and above a locally smoothed floor; confirmation uses
+loudness relative to the programme level, growth, sustained isolation and the soft
+cascade. Remembered musical fundamentals protect overtones of real notes. During
+CAPTURE the level gates open and music protection is off; SMART optionally adds
+isolation/harmonic-comb checks.
 
-| Tier | Count | Depth | Width | Timing |
+### Tiers
+
+| Tier | Slots | Depth at DEPTH 100 % | Width | Behaviour |
 |---|---|---|---|---|
-| **Soft** | 6 | ≤ 2.5 dB | Q ≈ 5 (≈1/7 octave) | instant (≈9 ms), hold 100 ms, release 250 ms |
-| **Hard** | **8** dedicated slots | −10…−60 dB, **adaptive** | Q ≈ 13 (≈1/13 octave) | ~50 ms depth ramp |
-| **Static** | **8** dedicated slots | **×0.65 of a hard notch** | Q ≈ 13 | fires after **1.5 s** |
+| **Soft** | 8 | ≤ −2.5 dB (scaled by DEPTH) | Q ≈ 5 | ~10 ms attack, 100 ms hold, 600 ms release; always active; not locked by CAPTURE exit |
+| **Hard** | 12 | −18 dB (default DEPTH 90 % → −16.2 dB) | Q ≈ 13, automatic | ~50 ms depth ramp, ~4 s release; created in CAPTURE and LIVE; repeat detection adds −6 dB, at most twice → max −30 dB |
+| **Static** | 12 | ×0.65 of Hard (−11.7 dB) | Q ≈ 13, automatic | LIVE: soft saturated for ≥0.8 s, or caught → released → caught within 3 s; can be promoted to Hard; repeats apply |
+| **Fast** | 6 | −18 dB | Q 20–40 above ~600 Hz; bandwidth ≥ ~15 Hz below (Q ≈ 12–13 at 180–200 Hz) | 8 ms attack, 1 s release; LIVE only, after first CAPTURE; may sit on top of a frozen notch when the peak is strong |
 
-The soft bank is always running and tracks the six strongest peaks. Being
-shallow (−2.5 dB) it barely touches phase, so it can be fast and very sensitive.
+Notes:
 
-**Armed cascade.** While the soft notch tracks a peak it also keeps refining
-that peak's frequency, so by the time the hard stage has to fire, the exact
-frequency and width are already prepared. The hard notch is placed on that
-*armed* frequency — not on a fresh single-frame estimate — and only when the
-peak is still above **−16 dBFS** with the soft notch saturated.
+- **Hard** is the main path and the one filled during CAPTURE. **Static** is a gentler
+  fallback for recurring resonances; when the peak is re-confirmed it moves to Hard.
+- **Fast** is the emergency layer: the only tier that can act on top of a locked bank.
+- The **50 Hz** notch is separate (−44 dB) and independent of DEPTH.
+- Individual notches can be locked or marked **manual** (palm) in the notch table;
+  a manual notch never moves and its slot is never taken over.
+- **Lock** freezes every active notch slot (including soft); leaving CAPTURE locks
+  Hard/Static only. Fast is never locked.
+- Release: an absent notch fades after HOLD. A peak just outside a notch widens it
+  instead of spawning a second notch; notches that converge are merged.
+- **SMART** is experimental and off by default; it tightens music protection but still
+  produces occasional false notches on dense music. It is not required for normal use.
 
-Measured on a sudden 0.30 howl: soft notch at **9 ms**, hard notch at **23 ms**,
-output quiet at **52 ms**.
+**Makeup gain.** Automatic loudness compensation is capped at +6 dB and only moves
+when no notch is active and no feedback has been seen for ~5 s; it collapses otherwise.
+OUTPUT is the manual trim.
 
-Analysis now runs every **64 samples (1.3 ms)** instead of 128.
-
-**Static (third) tier.** A tone that holds the same frequency for **1.5 seconds**
-with a steady level is a resonance, not music. Before acting, the detector looks
-for **overtones** (2f…8f) and **sub-harmonics** (f/2…f/4): if any of them stands
-more than 6 dB above its neighbourhood the tone is treated as a useful signal
-and left completely alone. Otherwise a notch is locked at that frequency with
-**65 % of the hard depth** — enough to kill a drone without the full bite.
-
-It is deliberately sensitive: the trigger uses the soft threshold, gaps up to
-0.8 s are tolerated (the soft tier's own notching can briefly dip the hum), and
-the harmonic test ignores window leakage. A steady 120 Hz hum at −34 dBFS is
-notched by −36 dB.
-
-Verified: a pure tone gets ~−36 dB, the same tone with overtones gets 0 dB.
-
-The harmonic test is also applied to the soft tier, so musical notes never get a
-soft notch either — measured music loss is **+0.6 dB**.
-
-**Detection.** Every 1.3 ms the input spectrum is compared with a locally
-smoothed baseline. Candidates must be narrow peaks above the sensitivity
-threshold *and* either:
-* be very loud (> −12 dBFS) for 2 frames, or
-* be extremely loud (> −6 dBFS) — accepted on the very first frame, or
-* grow for ≥ 24 frames (≈64 ms — longer than the analysis window itself, so a
-  note’s attack cannot fake it), or
-* be held by a soft notch that is already saturated while still above
-  −20 dBFS (the cascade above), or
-* already be notched.
-
-Measured on a sudden 0.6-amplitude howl: the notch is assigned after
-**20 ms** and the output is suppressed after **45 ms**.
-
-Distortion harmonics (exact integer multiples in the same frame) are ignored.
-
-**Automatic width.** Each notch starts at ≈1/13 octave (Q ≈ 13), which a sweep
-showed is the narrowest value that still covers the unstable band of a real
-loop. A servo creeps it narrower while the peak stays down (up to Q 16) and
-widens it (down to Q 6) the moment the peak grows back.
-
-**Depth ramp.** A new notch does not slam on: its depth ramps from 0 to full
-over **~50 ms**, so the gain reduction is smooth and click-free. Release is
-much slower (~4 s).
-
-**Adaptive depth.** A notch starts at 45 % of the configured depth and is
-deepened only while the offending peak is still well above the level gate.
-Measured on a loop with 2.5 dB of excess gain the notch settles at **−38 dB**
-instead of −55 dB — same suppression, less phase colouration. A loop with
-8.5 dB of excess still drives it to −55 dB, and an extreme 14 dB of excess is
-still suppressed completely (the notch widens down to Q ≈ 4).
-
-**Self-maintenance.**
-* A peak just outside a notch is the loop escaping through the skirt — the
-  notch is **widened to cover both** instead of adding a second one, which
-  prevents two notches from chasing each other forever.
-* A notch whose peak has been absent for the **Hold** time (1…30 min, default
-  5) then slowly fades its depth over ~4 s and is freed. If the howl returns
-  meanwhile, depth is restored in ~50 ms, so the bank needs no manual “Clear”
-  during a normal session.
-* Notches that were never backed by loud/growing evidence and stay quiet for
-  8 s are released (they were holding a musical tone).
-
-**Level compensation.** Makeup gain sits *inside* the acoustic loop, so boosting
-it feeds the howl back — and it would also undo deliberate notching (hum, drones,
-static tones). The automatic compensation is therefore gated: it only moves when
-**no notch of any tier is active and no feedback has been seen for 5 s**, is
-capped at **+6 dB** and collapses within ~100 ms when feedback returns. The
-**Output** knob (manual, ±12 dB) is the direct way to trim level.
-
-**Safety.** A fast peak limiter at −1 dBFS catches anything that slips through.
-
-The audio path is purely causal IIR → **zero latency**.
+**Safety.** A safety limiter at ~−1 dBFS catches anything that slips through.
 
 ---
 
 ## Interface
 
-Extra switches below the mode row: **Lock notches**, **HP 100 Hz**, and the two
-resets **Clear hard** / **Clear static** (the soft bank is never wiped).
+Vintage test-gear styling: charcoal panel, corner screws, ivory knobs with amber
+pointers, phosphor-green spectrum.
 
-Vintage test-gear styling: brushed charcoal panel with corner screws, ivory
-knobs with amber pointers, phosphor-green spectrum. Three large knobs (Depth,
-Hold, Output), a row of SOFT / HARD / STATIC sensitivity faders, then a **large
-labelled spectrum display** (40 Hz … 16 kHz) showing the live input curve with a
-dB scale and frequency ticks (50, 100, 250, 500, 1k, 2k, 5k, 10k). Active notches
-are marked as vertical lines: **red** = hard, **orange** = static, **blue** = soft.
-Above the plot: the detection LED, tier counts and input level.
-
-The window is 700 × 470 px; `assets/CleanFeed-UI.svg` is a preview.
-
-## Performance
-
-Benchmarked on Apple silicon: **69× real time** for stereo at 48 kHz with
-active notches, i.e. ≈1.4 % of one core.
-
-## Verified performance
-
-`./scripts/test-dsp.sh` simulates an acoustic loop (mic → amp → speaker →
-room → mic) and checks every scenario:
-
-| Scenario | Result |
-|---|---|
-| Single howl @ 1000 Hz, Notch | **−73.6 dB**, notch 987 Hz Q11 |
-| Two modes @ 960 + 2400 Hz, Hybrid | **−90.5 dB** |
-| Howl @ 960 Hz, Broadband | **−98.7 dB** |
-| Low howl @ 200 Hz, Notch | **−74.6 dB**, notch 199 Hz |
-| Howl drifting 960 → 2880 Hz | **−73.8 dB**, 2 notches |
-| Music + feedback @ 1200 Hz | music **−0.0 dB**, one notch at 1182 Hz |
-| Howl stops (Hold = 6 s) | **all notches released** automatically |
-| Howl stops, 3 s silence, Hold 5 min | notch **kept** (no re-ignition) |
+- **Buttons (left):** SENS, BROADBAND, NOTCHES, LIVE, SMART, CAPTURE.
+- **Knobs:** DEPTH, HOLD, OUTPUT, MIX.
+- **SENS panel:** SOFT / HARD / STATIC / FAST thresholds.
+- **BROADBAND panel:** limiter THRESH (−24…0 dB, default 0 = off) / ATTACK (0…100 ms,
+  default 10) / RELEASE (40…1000 ms, default 200), DUCK THR (−60…0 dB, default −40) /
+  DUCK DEPTH (0…18 dB, default 12), transfer graph.
+- **Notch table:** fixed 38 rows (hard → static → soft → fast) with a frequency field,
+  per-row lock (L) and palm (manual) button; rows never re-sort under the cursor.
+- **Spectrum:** 40 Hz … 16 kHz, live input curve, dB scale and frequency ticks;
+  markers: red = Hard, amber = Static, blue = Soft, green = Fast.
+- **BROADBAND button** flashes green while the duck works and red while the limiter
+  works (~3 Hz), including while the panel is open.
+- Window: 700 × 520 px; opens to 1000 px wide for the notch list, taller with the
+  SENS / BROADBAND panels.
 
 ---
 
-## Download
+## Verified performance (3.9.19)
 
-Pre-built binaries are produced by the CI workflow on every push:
+`./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
+STUDIO (LIVE off) and LIVE. 8 scenarios in STUDIO, 11 in LIVE; all pass.
+Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
-**[→ Latest build artifacts](https://github.com/ShurikPsyh/CleanFeed/actions/workflows/build.yml)**
-
-| Artifact | Contents |
+| Scenario | Result |
 |---|---|
-| `CleanFeed-macOS` | `CleanFeed.vst3` + `CleanFeed.component` (universal) |
-| `CleanFeed-Windows` | `CleanFeed.vst3` (x86_64) |
+| Single howl @ 1000 Hz, Notch | **+73.6 dB** (notch 987 Hz, Q8) |
+| Two modes @ 960 + 2400 Hz, Hybrid | **+73.9 dB** (STUDIO) / **+73.8 dB** (LIVE) |
+| Broadband howl @ 960 Hz | **+32.5 dB** |
+| Low howl @ 200 Hz, Notch | **+74.6 dB** (notch 199 Hz, Q12) |
+| Drifting howl 960 → 2880 Hz | **+73.8 dB** (2 notches) |
+| Music + feedback @ 1200 Hz | music **+0.1 dB** (STUDIO) / **−0.1 dB** (LIVE); one Hard notch (1182 / 1178 Hz) |
+| Automatic width after 6 s | Q ≥ 7, BW < 150 Hz (987 Hz, Q8, 123.3 Hz) |
+| Self-cleaning (Hold 6 s) | all notches released |
+| LIVE, static-only (Hard/Fast OFF) | **+73.7 dB** (hard=0, static=2) |
+| LIVE, fast-only (capture armed, Hard/Static OFF) | **+60.0 dB** (fastPeak=3) |
+| LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.2 dB**; capture notch at 987 Hz stays locked |
 
-Open the newest green run → **Artifacts** → download the ZIP.
-
-## Platform support
-
-| Platform | Formats | How to build |
-|---|---|---|
-| macOS | **VST3 + AU** | `./scripts/build.sh /path/to/JUCE` |
-| Windows | **VST3** | `scripts\build-windows.bat C:\path\to\JUCE` |
-| Both | — | GitHub Actions workflow `.github/workflows/build.yml` |
-
-A Windows binary must be produced on Windows (or by the bundled CI workflow) —
-JUCE's VST3 wrapper cannot be cross-compiled from macOS.
-
-On macOS the bundle is stripped and ad-hoc signed after linking (≈18 % smaller,
-4.0 MB instead of 4.9 MB). On Windows CMake produces
-`Build\CleanFeed_artefacts\Release\VST3\CleanFeed.vst3`, which
-`scripts\install-windows.bat` copies into `C:\Program Files\Common Files\VST3`.
-
-## Project layout
-
-```
-CleanFeed/
-├── Source/
-│   ├── DSP/FeedbackSuppressor.h   # FFT detector, notch bank, servos, modes
-│   ├── PluginProcessor.*          # JUCE processor (4 parameters)
-│   └── PluginEditor.*             # minimal UI
-├── tests/feedback_test.cpp        # offline acoustic-loop simulation
-├── scripts/
-│   ├── build.sh                   # build VST3 + AU
-│   ├── install-macos.sh           # install into /Library/Audio/Plug-Ins
-│   ├── build-and-install.sh
-│   └── test-dsp.sh                # run the DSP verification
-├── resources/                     # VST3/AU metadata
-└── CMakeLists.txt
-```
+Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
+core); not re-measured for 3.9.19.
 
 ---
 
 ## Build
 
-Requires JUCE (8 or newer) and CMake 3.22+.
+Requires JUCE 9.0.6 and CMake 3.22+.
+
+**macOS (VST3 + AU):**
 
 ```bash
-./scripts/build.sh /path/to/JUCE        # → Build/CleanFeed_artefacts/Release/
-./scripts/install-macos.sh              # → /Library/Audio/Plug-Ins/*
-./scripts/test-dsp.sh                   # verify the DSP
+./scripts/build.sh /path/to/JUCE          # native build → Build/
+./scripts/install-macos.sh                # ditto install into /Library/Audio/Plug-Ins
+auval -v aufx ClnF Shrk                   # verify AU
 ```
 
-Verify the AU with Apple’s tool:
+Universal build (arm64 + x86_64):
 
 ```bash
-auval -v aufx ClnF CfAu
+cmake -B Build-Universal -DJUCE_PATH=/path/to/JUCE -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+cmake --build Build-Universal --config Release -j 8
+CLEANFEED_ART="$PWD/Build-Universal/CleanFeed_artefacts/Release" ./scripts/install-macos.sh
+```
+
+The AU lives in the root-owned `Components` folder; `install-macos.sh` uses `ditto`
+so the bundle is updated in place without `rm -rf`.
+
+**Windows (VST3 only, x86_64):**
+
+```bat
+scripts\build-windows.bat C:\path\to\JUCE
+scripts\install-windows.bat
+```
+
+A Windows binary must be built on Windows (or by CI); JUCE's VST3 wrapper cannot be
+cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after linking.
+
+## Download
+
+CI (`.github/workflows/build.yml`) builds artifacts on every push:
+**CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
+Open the latest green run → **Artifacts**. No public release of 3.9.19 has been
+published yet.
+
+## Project layout
+
+```
+CleanFeed/
+├── Source/DSP/FeedbackSuppressor.h   # FFT detector, notch bank, servos, modes
+├── Source/PluginProcessor.*          # parameters, state, processing
+├── Source/PluginEditor.*             # UI: panels, notch list, spectrum
+├── tests/feedback_test.cpp           # offline acoustic-loop simulation
+├── tools/                            # analyze.cpp, screenshot.cpp, diag/
+├── scripts/                          # build/install macOS, build-windows.bat, test-dsp.sh
+├── resources/, assets/               # plugin metadata, UI preview
+└── CMakeLists.txt
 ```
