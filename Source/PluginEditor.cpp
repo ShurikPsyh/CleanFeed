@@ -423,7 +423,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
         addAndMakeVisible (*b);
     }
     liveBtn.setTooltip ("Live: faster triggers, fixed notches, safety duck. Studio is experimental.");
-    smartBtn.setTooltip ("Experimental detector: isolates the peak and checks the harmonic series");
+    smartBtn.setTooltip ("Harmonic / music protection, on by default. Turn off to compare or to ring out monitors (only hard notches, everything else off).");
     capBtn.setTooltip ("Ring-out: acquire every room mode, fix it, then switch to SHOW");
     capBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
     liveBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
@@ -684,7 +684,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.21", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.22", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 

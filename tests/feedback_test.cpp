@@ -303,7 +303,7 @@ int main (int argc, char** argv)
         if (keep < -10.0 || keep > 6.0) { printf ("  FAIL\n"); ++failures; }
     }
 
-    // --- 6b. music + feedback with SMART off (the shipping default) --------
+    // --- 6b. music + feedback with SMART off (comparison / ring-out mode) ---
     {
         Options ref = base; ref.freqs[0] = 1200.0; ref.delay = 40; ref.mode = 0;
         ref.withMusic = true; ref.modeGainDb = 0.0;          // stable loop
@@ -312,7 +312,7 @@ int main (int argc, char** argv)
 
         auto r = runScenario (ref), a = runScenario (act);
         const double keep = dB (a.rmsLast, r.rmsLast);
-        printf ("\n[notch] music + feedback @ 1200 Hz (SMART off, default)\n");
+        printf ("\n[notch] music + feedback @ 1200 Hz (SMART off)\n");
         printf ("  music only       : RMS %.4f\n", r.rmsLast);
         printf ("  music + feedback : RMS %.4f  notches %d\n", a.rmsLast, a.notches);
         printNotches (a);
@@ -330,6 +330,23 @@ int main (int argc, char** argv)
             || a.hardCount > 2)
         {
             printf ("  FAIL: default music protection (music change / howl notch / static)\n");
+            ++failures;
+        }
+    }
+
+    // --- 6c. loud clipped howl with the SMART harmonic gate on --------------
+    {
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        b.modeGainDb = 6.0; b.smart = true; b.seconds = 3.0;
+        Options a = b; a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        report ("[smart] loud clipped howl @ 1000 Hz, harmonic gate on", byp, act, 30.0);
+        bool howlNotched = false;
+        for (int i = 0; i < act.hardCount; ++i)
+            if (std::abs (act.hardF[i] - 1000.0f) < 100.0f) howlNotched = true;
+        if (! howlNotched)
+        {
+            printf ("  FAIL: harmonic gate blocked a real howl\n");
             ++failures;
         }
     }

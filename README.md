@@ -37,7 +37,7 @@ the safety limiter remains.
 | **Clear hard / Clear static** | — | Separate resets; soft notches are never cleared. |
 | **Mode** | Notch / Broadband / Hybrid | Default Hybrid. |
 | **LIVE** | on/off, default on | Faster triggers, Static/Fast tiers, duck in Hybrid. Off = Studio: slower, no Fast/Static, no duck in Hybrid. |
-| **SMART** | on/off, default off | Experimental music protection: harmonic-comb / remembered-fundamental checks on top of the base isolation test. |
+| **SMART** | on/off, **default on** | Harmonic / music gate, applied first to every tier: current harmonic series + remembered fundamentals. Off = comparison / ring-out mode (CAPTURE bypasses the gate anyway). |
 | **CAPTURE** | on/off | Ring-out: fills Hard/Static and locks them on exit. |
 | **Bypass** | on/off | Disables processing; analysis keeps running. |
 
@@ -53,16 +53,17 @@ Input → HP 100 Hz → 50 Hz notch → Soft ×8 → Fast ×6 → Hard ×12 / St
 ```
 
 Analysis: 4096-point FFT every 64 samples (1.3 ms at 48 kHz). Candidates are peaks
-above the tier threshold and above a locally smoothed floor. **Isolation is a base
-requirement for every notch tier**: a peak must stand about 8 dB (LIVE) or 15 dB
-(Studio) above the strongest other peak within ±1 octave — a musical partial has
-neighbours, a howl does not. CAPTURE is exempt and takes anything. The steady path
-(sustained / soft cascade) also accepts a loud peak (above programme +3 dB); growth
-and loudness evidence can act without isolation. The HARD threshold gates every hard
-path, not just candidate admission. After start-up or a long break the programme
-level warms up for ~0.25 s before loudness gates are trusted, so the first notes of a
-set are not treated as howls. Remembered musical fundamentals protect overtones of
-real notes; SMART adds harmonic-comb checks on top.
+above the tier threshold and above a locally smoothed floor. **SMART runs first (on
+by default)**: a candidate belonging to a harmonic series or to a remembered musical
+fundamental is excluded from every tier (soft/fast/hard/static) before any other
+check; CAPTURE and SMART off bypass this gate. **Isolation** is then a base requirement:
+soft/static and the steady hard path need the peak about 15 dB above the strongest
+other peak within ±1 octave; fast uses 8 dB in LIVE (15 dB in Studio). The steady hard
+path also accepts a loud peak (above programme +3 dB and an absolute floor); growth
+and loudness evidence can act without isolation, but `expGrow` (fast rise) requires
+isolation. The HARD threshold gates every hard path. After start-up or a long break
+the programme level warms up for ~0.25 s, and the very-loud / urgent gates have
+absolute floors (−34 / −30 dBFS), so quiet speech peaks are not treated as howls.
 
 ### Tiers
 
@@ -88,9 +89,11 @@ Notes:
   also locks Hard/Static only.
 - Release: an absent notch fades after HOLD. A peak just outside a notch widens it
   instead of spawning a second notch; notches that converge are merged.
-- **SMART** is experimental and off by default; it adds harmonic-comb protection on top
-  of the base isolation check and still produces occasional false notches on dense
-  music. It is not required for normal use.
+- **SMART** is on by default and is the only music check: it runs before every other
+  tier decision (current harmonic series + remembered fundamentals). Turn it off for
+  comparison or ring-out; CAPTURE always bypasses it. It is not perfect yet on
+  saturated / distorted sources (rock vocal, distorted guitar can still get hard
+  notches); tuning continues.
 
 **Makeup gain.** Automatic loudness compensation is capped at +6 dB and only moves
 when no notch is active and no feedback has been seen for ~5 s; it collapses otherwise.
@@ -122,10 +125,10 @@ pointers, phosphor-green spectrum.
 
 ---
 
-## Verified performance (3.9.21)
+## Verified performance (3.9.22)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
-STUDIO (LIVE off) and LIVE. 9 scenarios in STUDIO, 13 in LIVE; all pass.
+STUDIO (LIVE off) and LIVE. 10 scenarios in STUDIO, 14 in LIVE; all pass.
 Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
 | Scenario | Result |
@@ -136,16 +139,17 @@ Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 | Low howl @ 200 Hz, Notch | **+74.6 dB** (notch ~200 Hz) |
 | Drifting howl 960 → 2880 Hz | **+73.8 dB** (2 notches) |
 | Music + feedback @ 1200 Hz, SMART on | music **+0.5 dB** (STUDIO) / **+0.4 dB** (LIVE); one Hard notch (1185 / 1184 Hz) |
-| Music + feedback @ 1200 Hz, SMART off (default) | music **+0.6 dB** (STUDIO) / **+0.7 dB** (LIVE); one Hard notch (1187 / 1189 Hz); no Soft/Static on music |
+| Music + feedback @ 1200 Hz, SMART off | music **+0.5 dB** (STUDIO) / **+0.4 dB** (LIVE); one Hard notch (1185 / 1184 Hz) |
+| Loud clipped howl @ 1000 Hz, SMART on | **+78.5 dB** (hard notch ~994 Hz; the harmonic gate does not block a real howl) |
 | Automatic width after 6 s | Q ≥ 7, BW < 150 Hz (988 Hz, Q8, 123.5 Hz) |
 | Self-cleaning (Hold 6 s) | all notches released |
 | LIVE, static-only (Hard/Fast OFF) | **+73.6 dB** (hard=0, static=1) |
-| LIVE, fast-only (capture armed, Hard/Static OFF) | **+61.1 dB** (fastPeak=3) |
+| LIVE, fast-only (capture armed, Hard/Static OFF) | **+57.8 dB** (fastPeak=3) |
 | LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.6 dB**; capture notch at 987 Hz stays locked |
 | LIVE, Lock on at 1 s, howl stops at 2 s | soft notch released; Lock does not freeze Soft |
 
 Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
-core); not re-measured for 3.9.21.
+core); not re-measured for 3.9.22.
 
 ---
 
@@ -187,7 +191,7 @@ cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after li
 
 CI (`.github/workflows/build.yml`) builds artifacts on every push:
 **CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
-Open the latest green run → **Artifacts**. No public release of 3.9.21 has been
+Open the latest green run → **Artifacts**. No public release of 3.9.22 has been
 published yet.
 
 ## Project layout

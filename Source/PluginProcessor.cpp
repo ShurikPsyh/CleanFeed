@@ -121,7 +121,7 @@ CleanFeedProcessor::createParameterLayout()
     layout.add (std::make_unique<AudioParameterBool> (ID_HUM50, "50 Hz", false));
     layout.add (std::make_unique<AudioParameterBool> (ID_LOCK,  "Lock", false));
     layout.add (std::make_unique<AudioParameterBool> (ID_LIVE,  "Live mode", true));
-    layout.add (std::make_unique<AudioParameterBool> (ID_SMART, "Smart detector", false));
+    layout.add (std::make_unique<AudioParameterBool> (ID_SMART, "Smart detector", true));
     layout.add (std::make_unique<AudioParameterBool> (ID_CAPTURE, "Capture", false));
     layout.add (std::make_unique<AudioParameterBool> (ID_HP,    "HP 100", false));
     layout.add (std::make_unique<AudioParameterBool> (ID_BYPASS, "Bypass", false));

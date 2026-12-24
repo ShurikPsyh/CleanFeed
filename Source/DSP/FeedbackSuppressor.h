@@ -840,6 +840,7 @@ private:
         int   riseAge   = 0;     // frames of sustained rise
         float isolation = 0.0f;  // dB above the nearest *other peak* (one octave)
         bool  isolated = false;  // a howl sits alone; musical partials do not
+        bool  musical  = false;  // SMART harmonic gate (set once, early)
     };
 
     static float clamp01 (float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -1429,13 +1430,6 @@ private:
             numCand = std::min (numCand + 1, kMaxCandidates);
         }
 
-        // Soft first tier: always-on, shallow, instant attack.
-        updateSoftNotches (cand, numCand);
-        updateFastNotches (cand, numCand);
-
-        // Third tier is disabled: it never outlived the hard tier and
-        // sometimes mis-classified harmonic content.
-
         // Remember musical fundamentals so their overtones are protected too.
         // With Smart on, the explicit harmonic/isolation checks already shield
         // music, so the reference net is kept high-confidence: only a stable
@@ -1444,9 +1438,9 @@ private:
         // within 2.5 % of it for seconds. With Smart off this net is the main
         // music protection, so it stays as sensitive as before.
         const int musicalMinAge = (int) (0.04 * fs_ / kHop);   // ≈ 40 ms
-        for (int i = 0; i < numCand && ! capturing_; ++i)
+        for (int i = 0; i < numCand && ! capturing_ && smart_; ++i)
         {
-            if (smart_ && cand[i].age < musicalMinAge) continue;
+            if (cand[i].age < musicalMinAge) continue;
             int cm = 0;
             if (! hasHarmonics (cand[i].freq)
                 && ! harmonicSeries (cand[i].freq, cand[i].level, cm)) continue;
@@ -1475,17 +1469,36 @@ private:
             return false;
         };
 
+        // SMART harmonic gate: the one and only music check, applied first to
+        // every candidate and therefore to every tier (soft, fast, hard,
+        // static). The SMART switch turns it on/off; CAPTURE bypasses it. It
+        // combines the current harmonic series with the remembered fundamentals.
+        if (smart_ && ! capturing_)
+        {
+            for (int i = 0; i < numCand; ++i)
+            {
+                int cm = 0;
+                cand[i].musical = hasHarmonics (cand[i].freq)
+                               || harmonicSeries (cand[i].freq, cand[i].level, cm)
+                               || explainedByMusical (cand[i].freq);
+            }
+        }
+
+        // Soft first tier: always-on, shallow, instant attack.
+        updateSoftNotches (cand, numCand);
+        updateFastNotches (cand, numCand);
+
+        // Third tier is disabled: it never outlived the hard tier and
+        // sometimes mis-classified harmonic content.
+
         // Feedback confirmation
         Candidate confirmed[kMaxCandidates];
         int numConfirmed = 0;
         for (int i = 0; i < numCand; ++i)
         {
-            if (! capturing_ && explainedByMusical (cand[i].freq)) continue;
-            int combMembers = 0;
+            // The one and only harmonic gate was applied at the top of the frame.
+            if (cand[i].musical) continue;
             const bool smartActive = smart_ && ! capturing_;
-            const bool musical = smartActive
-                && (hasHarmonics (cand[i].freq)
-                    || harmonicSeries (cand[i].freq, cand[i].level, combMembers));
             // The HARD threshold is a real gate for every hard path: a peak
             // must exceed it to become a hard notch. The SOFT threshold only
             // admits candidates; it does not make them hard.
@@ -1495,15 +1508,19 @@ private:
             // Level-based evidence is only valid once the programme level is
             // known (see updateProgramLevel). CAPTURE always keeps it open.
             const bool levelOk = capturing_ || programReady_;
-            const float isoNeed = live_ ? 8.0f : kIsolationDb;
+            // "Very loud" must also be loud in absolute terms: speech pauses
+            // can drive the adaptive programme estimate low and make quiet
+            // peaks look urgent.
+            const float vLoudFloor  = capturing_ ? 0.0f : 0.020f;   // ≈ −34 dBFS
+            const float urgentFloor = capturing_ ? 0.0f : 0.0316f;  // ≈ −30 dBFS
+            const float isoNeed = kIsolationDb;   // 15 dB, also in LIVE
             const bool  isoOk     = cand[i].isolation >= isoNeed;
 
-            // A peak climbing fast above its own history is a howl even if it
-            // happens to land on a musical partial. During warm-up it must be
-            // isolated, otherwise the first notes of a set would qualify.
+            // A peak climbing fast above its own history is a howl, but a note
+            // attack can look the same; without isolation it is not accepted.
             // ~80 ms of sustained climb above the peak's own history.
             const bool expGrow    = hardPass
-                                 && (isoOk || levelOk)
+                                 && isoOk
                                  && cand[i].riseAge >= 60
                                  && cand[i].prominence > 12.0f;
 
@@ -1512,21 +1529,23 @@ private:
             // adds isolation and music checks to it; with SMART off it stays
             // as responsive as before.
             const bool  isolated  = ! smartActive || isoOk;
-            const bool  lone      = isolated && (! musical || expGrow);
+            const bool  lone      = isolated;
             // The steady path (sustained/cascade) is the one that used to turn
-            // every held musical partial into a hard notch. It now requires
-            // the peak to be isolated in its octave, unless it is loud enough
-            // to be a howl on its own. A masked howl is still caught by the
-            // loud/growing paths above.
+            // every held musical partial into a hard notch. It requires the
+            // peak to be isolated in its octave, unless it is loud in absolute
+            // terms too. A masked howl is still caught by the loud/growing
+            // paths above.
             const bool  steadyOk  = hardPass
-                                 && (isoOk || (levelOk && cand[i].level > vLoudLin_))
-                                 && (! musical || expGrow);
+                                 && (isoOk || (levelOk && cand[i].level > vLoudLin_
+                                               && cand[i].level > vLoudFloor));
             const bool growing    = hardPass && (isoOk || levelOk) && lone
                                  && cand[i].growth > 1.5f && cand[i].age >= 24;
             const bool veryLoud   = hardPass && lone && levelOk
-                                 && cand[i].level > vLoudLin_  && cand[i].age >= 2;
+                                 && cand[i].level > vLoudLin_ && cand[i].level > vLoudFloor
+                                 && cand[i].age >= 2;
             const bool urgent     = hardPass && lone && levelOk
-                                 && cand[i].level > urgentLin_ && cand[i].age >= 1;
+                                 && cand[i].level > urgentLin_ && cand[i].level > urgentFloor
+                                 && cand[i].age >= 1;
             // Independent of the soft tier: a peak that simply stays there.
             const int sustainedFrames = live_ ? (int) (0.03 * fs_ / kHop)
                                               : (int) (0.10 * fs_ / kHop);
@@ -1989,19 +2008,13 @@ private:
             SoftNotch& sn = soft_[best];
             const bool isNew = ! sn.active;
 
-            // A musical tone (voice, instrument) is never notched by the soft
-            // tier either — this is what keeps a sustained note intact.
-            const bool smartActive = smart_ && ! capturing_;
-            const float isoNeed = live_ ? 8.0f : kIsolationDb;
-
-            int sm = 0;
-            // Isolation is a base requirement for the soft tier too: a musical
-            // partial has neighbours and is not a howl, so it must not fill the
-            // eight soft slots (which would also feed static promotions).
-            // CAPTURE may take anything; SMART adds the harmonic-comb checks.
-            if ((! capturing_ && cand[i].isolation < isoNeed)
-                || (smartActive && (hasHarmonics (cand[i].freq)
-                                    || harmonicSeries (cand[i].freq, cand[i].level, sm)))
+            // The harmonic gate has already marked musical candidates above;
+            // isolation is a base requirement for the soft tier too, so a
+            // musical partial never fills the eight soft slots (or feeds static
+            // promotions). CAPTURE may take anything.
+            const float isoNeed = kIsolationDb;   // 15 dB, also in LIVE
+            if (cand[i].musical
+                || (! capturing_ && cand[i].isolation < isoNeed)
                 || cand[i].age < 8                       // ignore transients
                 || cand[i].prominence < thresholdFor (cand[i].freq, softThresholdDb()))
             {
@@ -2372,6 +2385,7 @@ private:
         for (int i = 0; i < n; ++i)
         {
             const float isoNeed = live_ ? 8.0f : kIsolationDb;
+            if (cand[i].musical) continue;
             if (cand[i].isolation < isoNeed || cand[i].age < 8) continue;
             if (cand[i].prominence < thresholdFor (cand[i].freq, fastThrDb_)) continue;
             if (cand[i].dominance < 6.0f) continue;
