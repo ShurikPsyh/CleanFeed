@@ -75,6 +75,8 @@ NOTE
   the package and choose Open (or allow it in System Settings -> Privacy &
   Security). The Windows installer is built separately.
 TXT
+xattr -cr "$ZIPSTAGE" 2>/dev/null || true
+find "$ZIPSTAGE" -name '._*' -delete 2>/dev/null || true
 ZIP="$DIST/CleanFeed-$VER-macOS-VST3-AU.zip"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$ZIPSTAGE/$NAME" "$ZIP"
