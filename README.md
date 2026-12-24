@@ -4,7 +4,7 @@
 
 Removes acoustic feedback from a live microphone in real time: an adaptive notch bank
 (Soft / Hard / Static / Fast tiers), a broadband safety duck and limiter, all in a purely
-causal IIR path — zero latency. Three processing modes: Notch, Broadband, Hybrid.
+causal IIR path — zero latency. Three processing modes: Notch, Duck, Hybrid.
 
 ---
 
@@ -13,12 +13,13 @@ causal IIR path — zero latency. Three processing modes: Notch, Broadband, Hybr
 | Mode | What it does | When to use |
 |---|---|---|
 | **Notch** | Notch bank only — no broadband duck. Hard/static notches plus dynamic soft; fast notches are available in LIVE after the first CAPTURE. | Transparent, surgical; stages where broadband ducking is unwanted |
-| **Broadband** | Broadband gain reduction (duck) while feedback is present, plus the limiter. The Hard/Static notch bank is bypassed; Soft/Fast dynamic notches still run. | Difficult rooms, unknown mics, “can’t fail” safety |
+| **Duck** | Broadband gain reduction (duck) while feedback is present, plus the limiter. The Hard/Static notch bank is bypassed; Soft/Fast dynamic notches still run. | Difficult rooms, unknown mics, “can’t fail” safety |
 | **Hybrid** (default) | Notches **plus** broadband safety (duck + limiter). | Live sound; default |
 
-In Hybrid the duck is active in LIVE and disabled during CAPTURE; in Broadband mode it
-is available regardless. The limiter runs in Broadband and Hybrid; in Notch mode only
-the safety limiter remains.
+The mode is selected in the **SAFETY** panel (NOTCH / DUCK / HYBRID). In Hybrid the
+duck is active in LIVE and disabled during CAPTURE; in Duck mode it is available
+whenever not capturing. The limiter runs in Duck and Hybrid (off during CAPTURE); in
+Notch mode only the safety limiter remains.
 
 ---
 
@@ -35,7 +36,7 @@ the safety limiter remains.
 | **HP 100 Hz** | on/off | 4th-order high-pass (24 dB/oct) before the chain. |
 | **Lock** | on/off | Freezes the Hard/Static bank; Soft and Fast always stay dynamic. Leaving CAPTURE also locks Hard/Static only. |
 | **Clear hard / Clear static** | — | Separate resets; soft notches are never cleared. |
-| **Mode** | Notch / Broadband / Hybrid | Default Hybrid. |
+| **Mode** | Notch / Duck / Hybrid (in the SAFETY panel) | Default Hybrid. |
 | **LIVE** | on/off, default on | Faster triggers, Static/Fast tiers, duck in Hybrid. Off = Studio: slower, no Fast/Static, no duck in Hybrid. |
 | **SMART** | on/off, **default on** | Harmonic / music gate, applied first to every tier: current harmonic series + remembered fundamentals. Off = comparison / ring-out mode (CAPTURE bypasses the gate anyway). |
 | **CAPTURE** | on/off | Hard-only ring-out: soft/fast/static, duck and the user limiter are off during capture; the hard bank is locked on exit. |
@@ -112,27 +113,32 @@ OUTPUT is the manual trim.
 Vintage test-gear styling: charcoal panel, corner screws, ivory knobs with amber
 pointers, phosphor-green spectrum.
 
-- **Buttons (left):** SENS, BROADBAND, NOTCHES, LIVE, SMART, CAPTURE.
+- **Buttons (left):** SENS, SAFETY, NOTCHES, LIVE, SMART, CAPTURE.
 - **Knobs:** DEPTH, HOLD, OUTPUT, MIX.
 - **SENS panel:** SOFT / HARD / STATIC / FAST sensitivity faders — left = less, right = more; 0 % = OFF; 1–100 % linear to the dB threshold.
-- **BROADBAND panel:** limiter THRESH (−24…0 dB, default 0 = off) / ATTACK (0…100 ms,
-  default 10) / RELEASE (40…1000 ms, default 200), DUCK THR (−60…0 dB, default −40) /
-  DUCK DEPTH (0…18 dB, default 12), transfer graph.
+- **SAFETY panel:** MODE (NOTCH / DUCK / HYBRID) + limiter THRESH (−24…0 dB, default
+  0 = off) / ATTACK (0…100 ms, default 10) / RELEASE (40…1000 ms, default 200), DUCK THR
+  (−60…0 dB, default −40) / DUCK DEPTH (0…18 dB, default 12), transfer graph. Controls
+  that are inactive for the current mode / LIVE / CAPTURE are dimmed; a hint shows
+  “safety off”, “duck: LIVE only” or “CAPTURE: hard only”.
 - **Notch table:** fixed 38 rows (hard → static → soft → fast) with a frequency field,
   per-row lock (L) and palm (manual) button; rows never re-sort under the cursor.
-- **Spectrum:** 40 Hz … 16 kHz, live input curve, dB scale and frequency ticks;
-  markers: red = Hard, amber = Static, blue = Soft, green = Fast.
-- **BROADBAND button** flashes green while the duck works and red while the limiter
+  **Click the coloured type chip to switch that notch on/off** (off rows are dimmed).
+- **Spectrum:** 40 Hz … 16 kHz, live input curve, dB scale and frequency ticks.
+  Notches are drawn as **bells**: x = frequency, width = f/Q, height = depth in dB
+  (red = Hard, amber = Static, blue = Soft, green = Fast); off / non-applied notches
+  are dimmed. There are no Q labels: the bell width *is* Q.
+- **SAFETY button** flashes green while the duck works and red while the limiter
   works (~3 Hz), including while the panel is open.
-- Window: 700 × 520 px; opens to 1000 px wide for the notch list, taller with the
-  SENS / BROADBAND panels.
+- Window: 700 × 570 px; opens to 1000 px wide for the notch list, taller with the
+  SENS / SAFETY panels.
 
 ---
 
-## Verified performance (3.9.23)
+## Verified performance (3.9.24)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
-STUDIO (LIVE off) and LIVE. 10 scenarios in STUDIO, 14 in LIVE; all pass.
+STUDIO (LIVE off) and LIVE. 11 scenarios in STUDIO, 15 in LIVE; all pass.
 Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
 | Scenario | Result |
@@ -151,9 +157,10 @@ Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 | LIVE, fast-only (capture armed, Hard/Static OFF) | **+56.3 dB** (fastPeak=3) |
 | LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.6 dB** (hard=3; soft/static off); capture notch at 987 Hz stays locked |
 | LIVE, Lock on at 1 s, howl stops at 2 s | soft notch released; Lock does not freeze Soft |
+| Per-notch switch: hard notch OFF at 1.5 s | cut released — suppression drops to +2.7 dB (howl returns) |
 
 Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
-core); not re-measured for 3.9.23.
+core); not re-measured for 3.9.24.
 
 ---
 
@@ -195,7 +202,7 @@ cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after li
 
 CI (`.github/workflows/build.yml`) builds artifacts on every push:
 **CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
-Open the latest green run → **Artifacts**. No public release of 3.9.23 has been
+Open the latest green run → **Artifacts**. No public release of 3.9.24 has been
 published yet.
 
 ## Project layout

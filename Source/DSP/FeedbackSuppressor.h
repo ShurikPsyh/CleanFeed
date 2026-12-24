@@ -193,9 +193,12 @@ public:
         int   id     = 0;
         int   type   = 0;      // 0 = hard, 1 = static, 2 = soft
         int   slot   = 0;      // 0..11 hard, 12..23 static, 24..31 soft
-        float freq   = 0.0f;
-        bool  locked = false;
-        bool  manual = false;
+        float freq    = 0.0f;
+        bool  locked  = false;
+        bool  manual  = false;
+        float q       = 8.0f;      // current width
+        float depthDb = 0.0f;      // effective cut at the centre (negative dB)
+        bool  enabled = true;      // per-notch on/off
     };
 
     // Snapshot, sorted hard → static → soft, each by frequency.
@@ -359,6 +362,7 @@ public:
     void setNotchFreq   (int id, float f) { pushUi (UiCmd { CmdSetFreq, id, f, 0 }); }
     void setNotchLocked (int id, bool l)  { pushUi (UiCmd { CmdSetLock, id, 0.0f, l ? 1 : 0 }); }
     void setNotchManual (int id, bool m)  { pushUi (UiCmd { CmdSetManual, id, 0.0f, m ? 1 : 0 }); }
+    void setNotchEnabled (int id, bool e) { pushUi (UiCmd { CmdSetEnabled, id, 0.0f, e ? 1 : 0 }); }
     void setHighPass (bool on) { hpOn_ = on; }
     void setLiveMode (bool on) { live_ = on; }
     void setSmartDetector (bool on) { smart_ = on; }
@@ -568,7 +572,7 @@ public:
 
                 if (! capturing_)
                     for (int n = 0; n < kSoftNotches; ++n)
-                        if (soft_[n].active && soft_[n].depth > 0.001f)
+                        if (soft_[n].active && soft_[n].enabled && soft_[n].depth > 0.001f)
                         {
                             const float yn = sst[n].process (x, softCoeffs_[n]);
                             x += softMix_[n] * (yn - x);
@@ -576,7 +580,7 @@ public:
 
                 if (! capturing_)
                     for (int n = 0; n < kFastNotches; ++n)
-                        if (fast_[n].active && fast_[n].depth > 0.001f)
+                        if (fast_[n].active && fast_[n].enabled && fast_[n].depth > 0.001f)
                         {
                             const float yn = fst[n].process (x, fastCoeffs_[n]);
                             x += fastMix_[n] * (yn - x);
@@ -584,7 +588,8 @@ public:
 
                 if (useNotches)
                     for (int n = 0; n < kMaxNotches; ++n)
-                        if (notches_[n].active && (! capturing_ || n < kHardSlots))
+                        if (notches_[n].active && notches_[n].enabled
+                            && (! capturing_ || n < kHardSlots))
                         {
                             const float yn = st[n].process (x, coeffs_[n]);
                             x += mix_[n] * (yn - x);
@@ -669,7 +674,7 @@ private:
     // ---------------------------------------------------------------------
 
     // --- UI commands: message thread → audio thread ----------------------
-    enum UiCmdKind : int { CmdSetFreq, CmdSetLock, CmdSetManual, CmdLockAll };
+    enum UiCmdKind : int { CmdSetFreq, CmdSetLock, CmdSetManual, CmdLockAll, CmdSetEnabled };
     struct UiCmd { int kind = 0; int id = 0; float f = 0.0f; int flag = 0; };
 
     static constexpr int kUiCmdMax = 64;
@@ -695,8 +700,10 @@ private:
     {
         NotchFilter* nt = nullptr;
         SoftNotch*   sn = nullptr;
+        FastNotch*   fn = nullptr;
         for (auto& n : notches_) if (n.active && n.id == c.id) { nt = &n; break; }
         for (auto& n : soft_)    if (n.active && n.id == c.id) { sn = &n; break; }
+        for (auto& n : fast_)    if (n.active && n.id == c.id) { fn = &n; break; }
 
         if (c.kind == CmdLockAll)
         {
@@ -727,6 +734,12 @@ private:
             if (nt != nullptr) nt->manual = (c.flag != 0);
             if (sn != nullptr) sn->manual = (c.flag != 0);
         }
+        else if (c.kind == CmdSetEnabled)
+        {
+            if (nt != nullptr) nt->enabled = (c.flag != 0);
+            if (sn != nullptr) sn->enabled = (c.flag != 0);
+            if (fn != nullptr) fn->enabled = (c.flag != 0);
+        }
     }
 
     NotchInfo snap_[kMaxNotches + kSoftNotches + kFastNotches];
@@ -737,19 +750,31 @@ private:
     {
         NotchInfo tmp[kMaxNotches + kSoftNotches + kFastNotches];
         int n = 0;
+        const float gDb = depthGainDb();
         for (int i = 0; i < kMaxNotches && n < 38; ++i)
             if (notches_[i].active)
-                tmp[n++] = NotchInfo { notches_[i].id, notches_[i].isStatic ? 1 : 0, i,
-                                       notches_[i].freq, notches_[i].locked,
-                                       notches_[i].manual };
+            {
+                const auto& nt = notches_[i];
+                const float g = (gDb * nt.depthFactor + nt.extraDb * depth_)
+                              * std::max (0.0f, std::min (1.0f, nt.depthScale));
+                tmp[n++] = NotchInfo { nt.id, nt.isStatic ? 1 : 0, i, nt.freq,
+                                       nt.locked, nt.manual, nt.q, g, nt.enabled };
+            }
         for (int i = 0; i < kSoftNotches && n < 38; ++i)
             if (soft_[i].active)
-                tmp[n++] = NotchInfo { soft_[i].id, 2, kMaxNotches + i,
-                                       soft_[i].freq, soft_[i].locked, soft_[i].manual };
+            {
+                const auto& sn = soft_[i];
+                tmp[n++] = NotchInfo { sn.id, 2, kMaxNotches + i, sn.freq,
+                                       sn.locked, sn.manual, sn.q,
+                                       softDepthDb() * sn.depth, sn.enabled };
+            }
         for (int i = 0; i < kFastNotches && n < (int) (sizeof (tmp) / sizeof (tmp[0])); ++i)
             if (fast_[i].active && fast_[i].depth > 0.05f)
-                tmp[n++] = NotchInfo { fast_[i].id, 3, kMaxNotches + kSoftNotches + i,
-                                       fast_[i].freq, false, false };
+            {
+                const auto& f = fast_[i];
+                tmp[n++] = NotchInfo { f.id, 3, kMaxNotches + kSoftNotches + i, f.freq,
+                                       false, false, f.q, gDb * f.depth, f.enabled };
+            }
 
         std::unique_lock<std::mutex> lk (snapMutex_, std::try_to_lock);
         if (! lk.owns_lock()) return;
@@ -771,6 +796,7 @@ private:
         int   id       = 0;         // stable identity for the UI
         bool  locked   = false;     // frozen: no release, no auto move
         bool  manual   = false;     // frequency was set by the user
+        bool  enabled  = true;      // per-notch on/off
         bool  wasIsolated = false;  // the peak that created it was a lone howl
         float prominence  = 0.0f;   // peak strength when it was tracked
         int   strain      = 0;      // frames held at full depth with the peak still up
@@ -785,6 +811,7 @@ private:
         float target   = 1.0f;
         long  lastSeen = -1000000;
         int   id       = 0;
+        bool  enabled  = true;      // per-notch on/off
     };
 
     struct NotchFilter
@@ -813,6 +840,7 @@ private:
         int   id         = 0;         // stable identity for the UI
         bool  locked     = false;     // frozen: no refresh, release or deepening
         bool  manual     = false;     // frequency was set by the user
+        bool  enabled    = true;      // per-notch on/off
     };
 
     struct LimiterState
@@ -1644,6 +1672,7 @@ private:
                 // The peak is back at a frequency we already cut: deepen that
                 // notch by 6 dB, at most twice.
                 if (nb.boostCount < 2
+                    && nb.enabled
                     && (frameCount_ - nb.lastBoost) > (long) (1.0 * fs_ / kHop)
                     && nb.depthScale > 0.9f
                     && confirmed[i].level > levelGate_ * 2.0f)
@@ -1839,7 +1868,7 @@ private:
         for (int n = 0; n < kMaxNotches; ++n)
         {
             NotchFilter& nt = notches_[n];
-            if (! nt.active || nt.locked || nt.manual) continue;
+            if (! nt.active || nt.locked || nt.manual || ! nt.enabled) continue;
 
             const int lo = std::max (2, (int) (nt.freq * 0.94f / binHz_));
             const int hi = std::min (kNumBins - 3, (int) (nt.freq * 1.06f / binHz_));
@@ -2016,6 +2045,7 @@ private:
             used[best] = true;
             SoftNotch& sn = soft_[best];
             const bool isNew = ! sn.active;
+            if (! sn.enabled) continue;
 
             // The harmonic gate has already marked musical candidates above;
             // isolation is a base requirement for the soft tier too, so a
@@ -2109,6 +2139,7 @@ private:
             SoftNotch& sn = soft_[s2];
             if (! sn.active) continue;
             if (sn.locked) continue;       // frozen by the user
+            if (! sn.enabled) continue;    // switched off by the user
             if (used[s2]) continue;
 
             sn.lock = 0;
@@ -2317,6 +2348,7 @@ private:
         {
             NotchFilter& nt = notches_[n];
             if (! nt.active) continue;
+            if (! nt.enabled) { mix_[n] = 0.0f; continue; }
 
             if (nt.locked || nt.manual)
             {
@@ -2360,7 +2392,7 @@ private:
         for (int i = 0; i < kFastNotches; ++i)
         {
             FastNotch& f = fast_[i];
-            if (! f.active || f.depth < 0.001f)
+            if (! f.active || f.depth < 0.001f || ! f.enabled)
             {
                 fastMix_[i] = 0.0f;
                 fastCoeffs_[i] = BiquadCoeffs {};
@@ -2383,6 +2415,12 @@ private:
         for (auto& f : fast_)
         {
             if (! f.active) continue;
+            if (! f.enabled)
+            {
+                f.depth = std::max (0.0f, f.depth - down);
+                if (f.depth <= 0.001f) f = FastNotch {};
+                continue;
+            }
             if ((frameCount_ - f.lastSeen) > (long) (0.25 * fs_ / kHop))
                 f.depth = std::max (0.0f, f.depth - down);
             else
@@ -2403,7 +2441,7 @@ private:
             // already held by a fast notch?
             bool held = false;
             for (auto& f : fast_)
-                if (f.active && std::abs (std::log2 (cand[i].freq / f.freq)) < 0.08f)
+                if (f.active && f.enabled && std::abs (std::log2 (cand[i].freq / f.freq)) < 0.08f)
                 {
                     // allow a small recentre while the resonance is still there
                     if (std::abs (std::log2 (cand[i].freq / f.freq)) < 0.05f)
@@ -2491,6 +2529,7 @@ private:
         {
             SoftNotch& sn = soft_[n];
             if (! sn.active) continue;
+            if (! sn.enabled) { softMix_[n] = 0.0f; continue; }
 
             sn.freq += 0.5f * (sn.target - sn.freq);
             softCoeffs_[n] = makeNotch (fs_, (double) sn.freq, (double) sn.q);

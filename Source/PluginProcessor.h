@@ -64,6 +64,7 @@ public:
     void setNotchFreq   (int id, float f) { engine.setNotchFreq (id, f); }
     void setNotchLocked (int id, bool l)  { engine.setNotchLocked (id, l); }
     void setNotchManual (int id, bool m)  { engine.setNotchManual (id, m); }
+    void setNotchEnabled (int id, bool e) { engine.setNotchEnabled (id, e); }
     void lockAllNotches (bool l)          { engine.setLocked (l); }
     int  getCapturedCount() const         { return engine.getCapturedCount(); }
 

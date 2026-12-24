@@ -79,6 +79,7 @@ struct Options
     float  staticThr   = 5.6f;
     float  fastThr     = 4.0f;
     double lockAt      = 0.0;     // press Lock at this time
+    double disableAt   = 0.0;     // switch the first hard notch off at this time
 };
 
 struct Result
@@ -121,7 +122,7 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     const int tailStart = total - (int) (fs * 0.5);
 
     float prevOut = 0.0f;
-    bool retuned = false, killed = false, capOff = false, lockApplied = false;
+    bool retuned = false, killed = false, capOff = false, lockApplied = false, disabled = false;
     int  maxFast = 0;
 
     for (int n = 0; n < total; ++n)
@@ -146,6 +147,18 @@ static Result runScenario (const Options& o, double fs = 48000.0)
         {
             sup.setLocked (true);
             lockApplied = true;
+        }
+        if (o.disableAt > 0.0 && ! disabled && n >= (int) (fs * o.disableAt))
+        {
+            dsp::FeedbackSuppressor::NotchInfo list[40];
+            const int cnt = sup.copyNotchList (list, 40);
+            for (int i = 0; i < cnt; ++i)
+                if (list[i].type == 0)
+                {
+                    sup.setNotchEnabled (list[i].id, false);
+                    disabled = true;
+                    break;
+                }
         }
 
         float src = 0.0f;
@@ -349,6 +362,24 @@ int main (int argc, char** argv)
             printf ("  FAIL: harmonic gate blocked a real howl\n");
             ++failures;
         }
+    }
+
+    // --- 6d. per-notch switch: disabling the hard notch releases the cut ---
+    {
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        b.live = true; b.seconds = 3.0; b.disableAt = 1.5;
+        Options a = b; a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        const double red = dB (byp.rmsLast, act.rmsLast);
+        printf ("\n[switch] hard notch switched OFF at 1.5 s (howl returns)\n");
+        printf ("  bypass RMS %.4f  active RMS %.4f  suppression %+.1f dB\n",
+                byp.rmsLast, act.rmsLast, red);
+        if (red > 20.0)
+        {
+            printf ("  FAIL: disabled notch still cuts the howl\n");
+            ++failures;
+        }
+        else printf ("  OK: the cut is released when the notch is switched off\n");
     }
 
     // --- 7. self-cleaning: howl stops, notches must fade away -------------

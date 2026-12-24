@@ -38,8 +38,9 @@ public:
         ed->resized();
         if (cf != nullptr && openPanels) cf->debugOpenPanels (true, true, true);
 
-        juce::Image img (juce::Image::ARGB, openPanels ? 1020 : 720,
-                                              openPanels ? 690 : 560, true);
+        const int imgW = ed->getWidth() + 20;
+        const int imgH = ed->getHeight() + 20;
+        juce::Image img (juce::Image::ARGB, imgW, imgH, true);
         juce::Graphics g (img);
         g.fillAll (juce::Colours::black);
         ed->paintEntireComponent (g, true);

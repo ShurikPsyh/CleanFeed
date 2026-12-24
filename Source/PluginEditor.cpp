@@ -106,6 +106,7 @@ public:
     std::function<void (int, float)> onFreq;
     std::function<void (int, bool)>  onLock;
     std::function<void (int, bool)>  onManual;
+    std::function<void (int, bool)>  onEnabled;
 
     // True while the user is dragging or typing in this row: the list must
     // not re-sort under the cursor or the row would bind to another notch.
@@ -122,7 +123,9 @@ public:
         updating = true;
         id   = n.id;
         type = n.type;
+        enabled_ = n.enabled;
         occupied = true;
+        setAlpha (enabled_ ? 1.0f : 0.5f);
         if (std::abs (freq.getValue() - (double) n.freq) > 0.5
             && ! (dragging_ && freq.isMouseButtonDown()))
             freq.setValue (n.freq, juce::dontSendNotification);
@@ -147,7 +150,9 @@ public:
         updating = true;
         id = 0;
         type = -1;
+        enabled_ = true;
         occupied = false;
+        setAlpha (1.0f);
         freq.setEnabled (false);
         lock.setEnabled (false);
         palm.setEnabled (false);
@@ -160,6 +165,13 @@ public:
         repaint();
     }
 
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        // Click on the coloured type chip = switch this notch on/off.
+        if (occupied && e.x < 52 && onEnabled)
+            onEnabled (id, ! enabled_);
+    }
+
     void paint (juce::Graphics& g) override
     {
         auto chip = getLocalBounds().removeFromLeft (50).reduced (2, 5).toFloat();
@@ -169,11 +181,18 @@ public:
             g.drawRoundedRectangle (chip, 3.0f, 1.0f);
             return;
         }
-        g.setColour (typeColour (type).withAlpha (0.18f));
+        const bool on = enabled_;
+        g.setColour (typeColour (type).withAlpha (on ? 0.18f : 0.06f));
         g.fillRoundedRectangle (chip, 3.0f);
-        g.setColour (typeColour (type));
+        g.setColour (typeColour (type).withAlpha (on ? 1.0f : 0.45f));
         g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
         g.drawText (typeName (type), chip, juce::Justification::centred);
+        if (! on)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.65f));
+            g.drawLine (chip.getX() + 4.0f, chip.getCentreY(),
+                        chip.getRight() - 4.0f, chip.getCentreY(), 1.6f);
+        }
     }
 
     void resized() override
@@ -191,6 +210,7 @@ private:
     PalmButton palm;
     int  id = 0, type = -1;
     bool occupied = false;
+    bool enabled_ = true;
     bool updating = false;
     bool dragging_ = false;
     juce::uint32 lastTouch_ = 0;
@@ -224,6 +244,7 @@ public:
             rows[i]->onFreq   = [this] (int id, float f) { proc.setNotchFreq (id, f); };
             rows[i]->onLock   = [this] (int id, bool l)  { proc.setNotchLocked (id, l); };
             rows[i]->onManual = [this] (int id, bool m)  { proc.setNotchManual (id, m); };
+            rows[i]->onEnabled = [this] (int id, bool e) { proc.setNotchEnabled (id, e); };
             rows[i]->clearRow();
             content.addAndMakeVisible (*rows[i]);
         }
@@ -275,7 +296,7 @@ public:
                     juce::Justification::centredLeft);
         g.setColour (juce::Colour (kDim));
         g.setFont (juce::FontOptions (9.0f));
-        g.drawText (juce::String (lastCount_) + "  ·  Hz · lock",
+        g.drawText (juce::String (lastCount_) + "  ·  click type: on/off",
                     getLocalBounds().removeFromTop (26).reduced (10, 0),
                     juce::Justification::centredRight);
     }
@@ -422,13 +443,24 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
     }
+    for (auto* b : { &modeNotchBtn, &modeDuckBtn, &modeHybridBtn })
+    {
+        b->setClickingTogglesState (false);
+        addChildComponent (*b);
+    }
+    modeNotchBtn.onClick  = [this] { setMode (0); };
+    modeDuckBtn.onClick   = [this] { setMode (1); };
+    modeHybridBtn.onClick = [this] { setMode (2); };
+    modeNotchBtn.setTooltip  ("Notch mode: permanent bank off; soft/fast dynamic notches only");
+    modeDuckBtn.setTooltip   ("Duck mode: duck + limiter; hard/static bank bypassed; soft/fast dynamics remain");
+    modeHybridBtn.setTooltip ("Hybrid: notches + duck/limiter (default)");
     liveBtn.setTooltip ("Live: faster triggers, fixed notches, safety duck. Studio is experimental.");
     smartBtn.setTooltip ("Harmonic / music protection, on by default. Turn off to compare or to ring out monitors (only hard notches, everything else off).");
     capBtn.setTooltip ("Ring-out: acquire every room mode, fix it, then switch to SHOW");
     capBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
     liveBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
     sensBtn.setTooltip ("Sensitivity of the Soft / Hard / Static / Fast tiers (more % = more sensitive; 0 % = OFF)");
-    bbBtn.setTooltip ("Broadband limiter");
+    bbBtn.setTooltip ("Safety: mode (Notch / Duck / Hybrid), limiter and duck");
     listBtn.setTooltip ("Show the notch list");
 
     sensBtn.onClick = [this] { sensOpen_ = sensBtn.getToggleState(); updateWindow(); };
@@ -467,6 +499,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     listPanel_ = std::make_unique<NotchListPanel> (proc);
     addChildComponent (*listPanel_);
 
+    updateSafetyState();
     startTimerHz (12);
 }
 
@@ -500,12 +533,44 @@ void CleanFeedEditor::configureFader (juce::Slider& s)
     s.setRange (0.0, 1.0, 0.01);
 }
 
+void CleanFeedEditor::setMode (int mode)
+{
+    if (auto* p = apvts.getParameter (CleanFeedProcessor::ID_MODE))
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) mode));
+    updateSafetyState();
+    repaint();
+}
+
+void CleanFeedEditor::updateSafetyState()
+{
+    const int modeNow = (int) apvts.getRawParameterValue (CleanFeedProcessor::ID_MODE)->load();
+    const bool liveNow = apvts.getRawParameterValue (CleanFeedProcessor::ID_LIVE)->load() > 0.5f;
+    const bool capturing = apvts.getRawParameterValue (CleanFeedProcessor::ID_CAPTURE)->load() > 0.5f;
+
+    limiterActive_ = (modeNow != 0) && ! capturing;
+    duckActive_    = ! capturing && (modeNow == 1 || (modeNow == 2 && liveNow));
+
+    for (auto* s : { &bbThr, &bbAtk, &bbRel })
+    {
+        s->setEnabled (limiterActive_);
+        s->setAlpha (limiterActive_ ? 1.0f : 0.35f);
+    }
+    for (auto* s : { &duckThr, &duckDepth })
+    {
+        s->setEnabled (duckActive_);
+        s->setAlpha (duckActive_ ? 1.0f : 0.35f);
+    }
+    modeNotchBtn.setToggleState  (modeNow == 0, juce::dontSendNotification);
+    modeDuckBtn.setToggleState   (modeNow == 1, juce::dontSendNotification);
+    modeHybridBtn.setToggleState (modeNow == 2, juce::dontSendNotification);
+}
+
 void CleanFeedEditor::updateWindow()
 {
     const int w = listOpen_ ? 1000 : 700;
-    int h = 520;
+    int h = 570;
     if (sensOpen_) h += 48;
-    if (bbOpen_)   h += 116;
+    if (bbOpen_)   h += 140;
 
     softThr.setVisible (sensOpen_);
     hardThr.setVisible (sensOpen_);
@@ -517,6 +582,10 @@ void CleanFeedEditor::updateWindow()
     duckThr.setVisible (bbOpen_);
     duckDepth.setVisible (bbOpen_);
     listPanel_->setVisible (listOpen_);
+    modeNotchBtn.setVisible (bbOpen_);
+    modeDuckBtn.setVisible (bbOpen_);
+    modeHybridBtn.setVisible (bbOpen_);
+    updateSafetyState();
 
     setSize (w, h);
     resized();
@@ -605,11 +674,19 @@ void CleanFeedEditor::resized()
         place (fastThr, "");
     }
 
-    // ---- broadband limiter panel ----------------------------------------
+    // ---- safety panel: mode + limiter + duck ----------------------------
     if (bbOpen_)
     {
         area.removeFromTop (4);
-        auto panel = area.removeFromTop (112);
+        auto panel = area.removeFromTop (140);
+        auto modeRow = panel.removeFromTop (24);
+        bbModeArea = modeRow;
+        int mx = modeRow.getX() + 52;
+        const int mbw = 66, mgap = 6;
+        modeNotchBtn.setBounds  (mx, modeRow.getY() + 1, mbw, 21); mx += mbw + mgap;
+        modeDuckBtn.setBounds   (mx, modeRow.getY() + 1, mbw, 21); mx += mbw + mgap;
+        modeHybridBtn.setBounds (mx, modeRow.getY() + 1, mbw, 21);
+        panel.removeFromTop (4);
         auto knobs = panel.removeFromLeft (panel.getWidth() - 190);
         knobs.removeFromTop (13);                 // caption strip
         const int kw = knobs.getWidth() / 5;
@@ -672,6 +749,23 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     if (bbOpen_)
     {
+        const int modeNow = (int) apvts.getRawParameterValue (CleanFeedProcessor::ID_MODE)->load();
+        const bool capturing = apvts.getRawParameterValue (CleanFeedProcessor::ID_CAPTURE)->load() > 0.5f;
+        const bool liveNow = apvts.getRawParameterValue (CleanFeedProcessor::ID_LIVE)->load() > 0.5f;
+        g.setColour (juce::Colour (kDim));
+        g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+        g.drawText ("MODE", bbModeArea.getX(), bbModeArea.getY(), 46, 22,
+                    juce::Justification::centredLeft);
+        juce::String hint;
+        if (capturing) hint = "CAPTURE: hard only";
+        else if (modeNow == 0) hint = "safety off";
+        else if (modeNow == 2 && ! liveNow) hint = "duck: LIVE only";
+        if (hint.isNotEmpty())
+        {
+            g.setColour (juce::Colour (kDim).withAlpha (0.9f));
+            g.setFont (juce::FontOptions (9.0f));
+            g.drawText (hint, bbModeArea.reduced (2, 0), juce::Justification::centredRight);
+        }
         g.setColour (juce::Colour (kDim));
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
         for (auto* s : { &bbThr, &bbAtk, &bbRel, &duckThr, &duckDepth })
@@ -684,7 +778,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.23", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.24", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 
@@ -734,6 +828,7 @@ void CleanFeedEditor::paintLimiterGraph (juce::Graphics& g)
 {
     if (! bbOpen_ || bbGraphArea.isEmpty()) return;
 
+    g.setOpacity (limiterActive_ ? 1.0f : 0.35f);
     auto p = bbGraphArea.toFloat();
     g.setColour (juce::Colour (0xff0c0f0d));
     g.fillRoundedRectangle (p, 4.0f);
@@ -765,6 +860,7 @@ void CleanFeedEditor::paintLimiterGraph (juce::Graphics& g)
     g.setFont (juce::FontOptions (8.0f));
     g.drawText ("IN → OUT", (int) plot.getX(), (int) plot.getY() + 1, 60, 9,
                 juce::Justification::left);
+    g.setOpacity (1.0f);
 }
 
 void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
@@ -840,6 +936,64 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
                     juce::Justification::centred);
     }
 
+    // Notch bells: x = frequency, width = f/Q, height = depth in dB (0 dB top).
+    {
+        dsp::FeedbackSuppressor::NotchInfo list[40];
+        const int nl = proc.getNotchList (list, 40);
+        const int modeNow = (int) apvts.getRawParameterValue (CleanFeedProcessor::ID_MODE)->load();
+        const bool capturing = apvts.getRawParameterValue (CleanFeedProcessor::ID_CAPTURE)->load() > 0.5f;
+        auto tierApplied = [&] (int type)
+        {
+            if (type == 0) return modeNow != 1 || capturing;   // hard
+            if (type == 1) return modeNow != 1 && ! capturing;  // static
+            return ! capturing;                                // soft, fast
+        };
+        const float pxPerLog = plot.getWidth() / std::log2 (kFMax / kFMin);
+        g.saveState();
+        g.reduceClipRegion (plot.toNearestInt());
+        for (int i = 0; i < nl; ++i)
+        {
+            const auto& n = list[i];
+            if (n.freq <= kFMin || n.freq >= kFMax) continue;
+            const bool on = n.enabled && tierApplied (n.type);
+            const float q  = std::max (0.5f, n.q);
+            const float bw = n.freq / q;
+            const float ratio = std::max (1.001f, (n.freq + bw * 0.5f) / std::max (1.0f, n.freq - bw * 0.5f));
+            const float halfPx = std::max (2.5f, 0.5f * std::log2 (ratio) * pxPerLog);
+            const float cx = plot.getX() + logPos (n.freq) * plot.getWidth();
+            const float depthPx = juce::jlimit (0.0f, plot.getHeight(),
+                                                (std::max (0.0f, -n.depthDb) / 80.0f) * plot.getHeight());
+            const juce::Colour col = typeColour (n.type);
+            const float lineA = on ? (n.type == 2 ? 0.45f : 0.85f) : 0.22f;
+            const float fillA = on ? (n.type == 2 ? 0.05f : 0.13f) : 0.03f;
+            if (depthPx > 0.5f)
+            {
+                juce::Path bell;
+                const int steps = 28;
+                for (int s = 0; s <= steps; ++s)
+                {
+                    const float t = -2.5f + 5.0f * (float) s / (float) steps;
+                    const float x = cx + t * halfPx;
+                    const float amp = std::exp (-std::log (2.0f) * t * t);   // FWHM at t = ±1
+                    const float y = plot.getY() + depthPx * amp;
+                    if (s == 0) bell.startNewSubPath (x, y); else bell.lineTo (x, y);
+                }
+                juce::Path fill (bell);
+                fill.lineTo (cx + 2.5f * halfPx, plot.getY());
+                fill.lineTo (cx - 2.5f * halfPx, plot.getY());
+                fill.closeSubPath();
+                g.setColour (col.withAlpha (fillA));
+                g.fillPath (fill);
+                g.setColour (col.withAlpha (lineA));
+                g.strokePath (bell, juce::PathStrokeType (1.3f));
+            }
+            // centre tick so frequency stays visible for a shallow/off notch
+            g.setColour (col.withAlpha (lineA * 0.8f));
+            g.drawVerticalLine ((int) cx, plot.getY(), plot.getY() + 6.0f);
+        }
+        g.restoreState();
+    }
+
     float spec[CleanFeedProcessor::kSpecBins] {};
     proc.copySpectrum (spec);
 
@@ -891,24 +1045,6 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
                     juce::Justification::left);
     }
 
-    auto marker = [&] (float f, juce::Colour c)
-    {
-        if (f < kFMin || f > kFMax) return;
-        const float x = plot.getX() + logPos (f) * plot.getWidth();
-        g.setColour (c.withAlpha (0.9f));
-        g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
-    };
-
-    float freqs[32] {};
-    int n = proc.getHardFreqs (freqs);
-    for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kRed));
-    n = proc.getStaticFreqs (freqs);
-    for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kAmber));
-    n = proc.getSoftFreqs (freqs);
-    for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kBlue).withAlpha (0.6f));
-    n = proc.getFastFreqs (freqs);
-    for (int i = 0; i < n; ++i) marker (freqs[i], juce::Colour (kGreen).withAlpha (0.8f));
-
     auto meter = juce::Rectangle<float> (plot.getX(), panel.getBottom() - 12.0f,
                                          plot.getWidth(), 3.0f);
     g.setColour (juce::Colour (0xff1c1a17));
@@ -930,6 +1066,7 @@ void CleanFeedEditor::debugOpenPanels (bool sens, bool bb, bool list)
 
 void CleanFeedEditor::timerCallback()
 {
+    updateSafetyState();
     const bool hp = apvts.getRawParameterValue (CleanFeedProcessor::ID_HP)->load() > 0.5f;
     if (humButton.isEnabled() == hp)
     {

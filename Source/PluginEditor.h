@@ -168,7 +168,10 @@ private:
     juce::Slider bbThr, bbAtk, bbRel, duckThr, duckDepth;
 
     juce::TextButton sensBtn { "SENS" };
-    juce::TextButton bbBtn   { "BROADBAND" };
+    juce::TextButton modeNotchBtn  { "NOTCH" };
+    juce::TextButton modeDuckBtn   { "DUCK" };
+    juce::TextButton modeHybridBtn { "HYBRID" };
+    juce::TextButton bbBtn   { "SAFETY" };
     juce::TextButton listBtn { "NOTCHES" };
     juce::TextButton liveBtn { "LIVE" };
     juce::TextButton smartBtn { "SMART" };
@@ -187,7 +190,7 @@ private:
         aBypass, aHum, aLock, aHp, aLive, aSmart, aCapture;
 
     juce::Label title, subtitle;
-    juce::Rectangle<int> spectrumArea, bbGraphArea, sensCaptionArea;
+    juce::Rectangle<int> spectrumArea, bbGraphArea, sensCaptionArea, bbModeArea;
     std::unique_ptr<NotchListPanel> listPanel_;
 
     int  bbBlinkTick_ = 0;
@@ -197,10 +200,14 @@ private:
     bool sensOpen_ = false;
     bool bbOpen_   = false;
     bool listOpen_ = false;
+    bool limiterActive_ = true;
+    bool duckActive_    = true;
 
     void configureKnob (juce::Slider&, const juce::String& name,
                         double minV, double maxV, double midV, const juce::String& suffix);
     void configureFader (juce::Slider&);
+    void setMode (int mode);
+    void updateSafetyState();
     void updateWindow();
     void paintSpectrum (juce::Graphics&);
     void paintHardware (juce::Graphics&);

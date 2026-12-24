@@ -124,7 +124,7 @@ CleanFeedProcessor::createParameterLayout()
 
     layout.add (std::make_unique<AudioParameterChoice> (
         ID_MODE, "Mode",
-        StringArray { "Notch", "Broadband", "Hybrid" }, 2));
+        StringArray { "Notch", "Duck", "Hybrid" }, 2));
 
     layout.add (std::make_unique<AudioParameterBool> (ID_HUM50, "50 Hz", false));
     layout.add (std::make_unique<AudioParameterBool> (ID_LOCK,  "Lock", false));
