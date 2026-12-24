@@ -187,7 +187,7 @@ private:
         aBypass, aHum, aLock, aHp, aLive, aSmart, aCapture;
 
     juce::Label title, subtitle;
-    juce::Rectangle<int> spectrumArea, bbGraphArea;
+    juce::Rectangle<int> spectrumArea, bbGraphArea, sensCaptionArea;
     std::unique_ptr<NotchListPanel> listPanel_;
 
     int  bbBlinkTick_ = 0;

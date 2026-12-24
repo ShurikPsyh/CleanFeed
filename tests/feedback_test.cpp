@@ -303,6 +303,37 @@ int main (int argc, char** argv)
         if (keep < -10.0 || keep > 6.0) { printf ("  FAIL\n"); ++failures; }
     }
 
+    // --- 6b. music + feedback with SMART off (the shipping default) --------
+    {
+        Options ref = base; ref.freqs[0] = 1200.0; ref.delay = 40; ref.mode = 0;
+        ref.withMusic = true; ref.modeGainDb = 0.0;          // stable loop
+        Options act = ref;  act.bypass = false; act.modeGainDb = 3.0;  // howling
+        ref.smart = act.smart = false;                       // default detector
+
+        auto r = runScenario (ref), a = runScenario (act);
+        const double keep = dB (a.rmsLast, r.rmsLast);
+        printf ("\n[notch] music + feedback @ 1200 Hz (SMART off, default)\n");
+        printf ("  music only       : RMS %.4f\n", r.rmsLast);
+        printf ("  music + feedback : RMS %.4f  notches %d\n", a.rmsLast, a.notches);
+        printNotches (a);
+        printf ("  tiers: hard=%d static=%d soft=%d\n", a.hardCount, a.staticCount, a.softCount);
+        printf ("  freqs:");
+        for (int i = 0; i < a.hardCount; ++i)   printf (" H%.0f", a.hardF[i]);
+        for (int i = 0; i < a.staticCount; ++i) printf (" S%.0f", a.staticF[i]);
+        for (int i = 0; i < a.softCount; ++i)   printf (" s%.0f", a.softF[i]);
+        printf ("\n");
+        printf ("  music level change: %+.1f dB\n", keep);
+        bool howlNotched = false;
+        for (int i = 0; i < a.hardCount; ++i)
+            if (a.hardF[i] > 1100.0f && a.hardF[i] < 1300.0f) howlNotched = true;
+        if (keep < -6.0 || keep > 6.0 || ! howlNotched || a.staticCount != 0
+            || a.hardCount > 2)
+        {
+            printf ("  FAIL: default music protection (music change / howl notch / static)\n");
+            ++failures;
+        }
+    }
+
     // --- 7. self-cleaning: howl stops, notches must fade away -------------
     {
         Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;

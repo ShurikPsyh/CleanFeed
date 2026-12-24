@@ -345,20 +345,24 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     configureFader (fastThr);
     for (auto* s : { &softThr, &hardThr, &staticThr, &fastThr })
     {
-        s->setRange (0.0, 30.0, 0.1);
+        // Sensitivity in percent, reversed: left = less sensitive, right = more.
+        // 0 % = OFF; the parameter itself is stored in percent and mapped to dB
+        // in the processor.
+        s->setRange (0.0, 100.0, 1.0);
         s->textFromValueFunction = [] (double v)
         {
-            return v >= 29.5 ? juce::String ("OFF") : juce::String (v, 1) + " dB";
+            return v < 0.5 ? juce::String ("OFF") : juce::String (juce::roundToInt (v)) + " %";
         };
         s->valueFromTextFunction = [] (const juce::String& t)
         {
-            if (t.containsIgnoreCase ("off")) return 30.0;
-            return t.getDoubleValue();
+            if (t.containsIgnoreCase ("off")) return 0.0;
+            return juce::jlimit (0.0, 100.0, t.getDoubleValue());
         };
     }
-    softThr.setTooltip   ("Soft tier: prominence threshold in dB - lower = more sensitive");
-    hardThr.setTooltip   ("Hard tier: prominence threshold in dB - lower = more sensitive");
-    staticThr.setTooltip ("Static tier: prominence threshold in dB - lower = more sensitive");
+    softThr.setTooltip   ("Soft tier sensitivity: more % = more sensitive; 0 % = OFF");
+    hardThr.setTooltip   ("Hard tier sensitivity: more % = more sensitive; 0 % = OFF");
+    staticThr.setTooltip ("Static tier sensitivity: more % = more sensitive; 0 % = OFF");
+    fastThr.setTooltip   ("Fast tier sensitivity: more % = more sensitive; 0 % = OFF");
 
     configureKnob (bbThr, "THRESH", -24.0, 0.0, -12.0, " dB");
     configureKnob (bbAtk, "ATTACK", 0.0, 100.0, 10.0, " ms");
@@ -423,7 +427,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     capBtn.setTooltip ("Ring-out: acquire every room mode, fix it, then switch to SHOW");
     capBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
     liveBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
-    sensBtn.setTooltip ("Soft / hard / static sensitivity");
+    sensBtn.setTooltip ("Sensitivity of the Soft / Hard / Static / Fast tiers (more % = more sensitive; 0 % = OFF)");
     bbBtn.setTooltip ("Broadband limiter");
     listBtn.setTooltip ("Show the notch list");
 
@@ -500,7 +504,7 @@ void CleanFeedEditor::updateWindow()
 {
     const int w = listOpen_ ? 1000 : 700;
     int h = 520;
-    if (sensOpen_) h += 34;
+    if (sensOpen_) h += 48;
     if (bbOpen_)   h += 116;
 
     softThr.setVisible (sensOpen_);
@@ -586,6 +590,7 @@ void CleanFeedEditor::resized()
     if (sensOpen_)
     {
         area.removeFromTop (4);
+        sensCaptionArea = area.removeFromTop (14);
         auto row = area.removeFromTop (30);
         const int sw = row.getWidth() / 4;
         auto place = [&] (juce::Slider& s, const char*)
@@ -650,6 +655,10 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     if (sensOpen_)
     {
+        g.setColour (juce::Colour (kDim));
+        g.setFont (juce::FontOptions (9.0f));
+        g.drawText ("SENSITIVITY  ·  left = less   →   right = more  ·  0 % = OFF",
+                    sensCaptionArea.reduced (2, 0), juce::Justification::centredLeft);
         const char* names[4] = { "SOFT", "HARD", "STATIC", "FAST" };
         juce::Slider* sl[4] = { &softThr, &hardThr, &staticThr, &fastThr };
         for (int i = 0; i < 4; ++i)
@@ -675,7 +684,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.20", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.21", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 

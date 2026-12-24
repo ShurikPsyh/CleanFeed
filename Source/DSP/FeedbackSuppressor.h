@@ -272,6 +272,10 @@ public:
             lonePeakFrame_ = -1000000;
             breakStart_ = -1;
             programDb_ = -60.0f;
+            programReady_ = false;
+            peakHistCount_ = 0;
+            peakHistPos_ = 0;
+            instantDb_ = -60.0f;
         }
 
         channelState_.assign ((size_t) kMaxChannels * (kMaxNotches + kSoftNotches + kFastNotches + 3), BiquadState {});
@@ -872,6 +876,7 @@ private:
 
     // Adaptive thresholds: typical programme level over the last seconds.
     float  programDb_   = -60.0f;
+    bool   programReady_ = false;  // false while the programme level is unknown
     float  vLoudLin_    = 0.05f;
     float  urgentLin_   = 0.12f;
     long   breakStart_  = -1;
@@ -1036,24 +1041,60 @@ private:
             || (frameCount_ - lonePeakFrame_) < (long) (0.5 * fs_ / kHop))
             return;
 
-        levelDb = instantDb_;
-
-        const bool inBreak = (levelDb < programDb_ - 12.0f) || (levelDb < -55.0f);
-        if (inBreak)
+        // The level gates below are only meaningful once the programme level
+        // has been measured. At start-up (and after a long break) the reference
+        // is unknown; treating every sound above -55 dBFS as "urgent" would
+        // hard-notch the first notes of the set. Until a short median of recent
+        // peaks is available, level evidence stays off and the detector relies
+        // on isolation / growth / soft-cascade instead.
+        if (! programReady_)
         {
-            if (breakStart_ < 0) breakStart_ = frameCount_;
-            if ((frameCount_ - breakStart_) > (long) (300.0 * fs_ / kHop))
-                programDb_ = std::max (-60.0f, levelDb);   // between sets
+            const int need = std::max (4, (int) (0.25 * fs_ / (double) std::max (1, blockSamples)));
+            if (peakHistCount_ >= need)
+            {
+                const int n = std::min (peakHistCount_, need);
+                for (int i = 0; i < n; ++i)
+                {
+                    const int idx = (peakHistPos_ - n + i + kPeakHist * 2) % kPeakHist;
+                    medianScratch_[i] = peakHist_[idx];
+                }
+                std::nth_element (medianScratch_, medianScratch_ + n / 2, medianScratch_ + n);
+                const float recent = medianScratch_[n / 2];
+                if (recent > -55.0f)
+                {
+                    programDb_ = std::max (-60.0f, std::min (0.0f, recent));
+                    programReady_ = true;
+                    breakStart_ = -1;
+                }
+            }
         }
-        else
+
+        if (programReady_)
         {
-            breakStart_ = -1;
-            const float tau  = (levelDb > programDb_) ? 0.15f : 25.0f;
-            const float coef = 1.0f - std::exp (-dt / std::max (tau, 1.0e-4f));
-            float step = coef * (levelDb - programDb_);
-            if (step > 0.0f) step = std::min (step, 12.0f * dt);   // ≤12 dB/s rise
-            programDb_ += step;
-            programDb_ = std::max (-60.0f, std::min (0.0f, programDb_));
+            levelDb = instantDb_;
+
+            const bool inBreak = (levelDb < programDb_ - 12.0f) || (levelDb < -55.0f);
+            if (inBreak)
+            {
+                if (breakStart_ < 0) breakStart_ = frameCount_;
+                if ((frameCount_ - breakStart_) > (long) (300.0 * fs_ / kHop))
+                {
+                    // Between sets: forget the old reference and warm up again
+                    // when the next set starts.
+                    programDb_ = -60.0f;
+                    programReady_ = false;
+                }
+            }
+            else
+            {
+                breakStart_ = -1;
+                const float tau  = (levelDb > programDb_) ? 0.15f : 25.0f;
+                const float coef = 1.0f - std::exp (-dt / std::max (tau, 1.0e-4f));
+                float step = coef * (levelDb - programDb_);
+                if (step > 0.0f) step = std::min (step, 24.0f * dt);   // ≤24 dB/s rise
+                programDb_ += step;
+                programDb_ = std::max (-60.0f, std::min (0.0f, programDb_));
+            }
         }
 
         // Relative gates: a howl must at least match the programme, and a
@@ -1445,23 +1486,51 @@ private:
             const bool musical = smartActive
                 && (hasHarmonics (cand[i].freq)
                     || harmonicSeries (cand[i].freq, cand[i].level, combMembers));
+            // The HARD threshold is a real gate for every hard path: a peak
+            // must exceed it to become a hard notch. The SOFT threshold only
+            // admits candidates; it does not make them hard.
+            const bool hardPass = cand[i].prominence
+                               >= thresholdFor (cand[i].freq, hardThresholdDb());
+
+            // Level-based evidence is only valid once the programme level is
+            // known (see updateProgramLevel). CAPTURE always keeps it open.
+            const bool levelOk = capturing_ || programReady_;
+            const float isoNeed = live_ ? 8.0f : kIsolationDb;
+            const bool  isoOk     = cand[i].isolation >= isoNeed;
+
             // A peak climbing fast above its own history is a howl even if it
-            // happens to land on a musical partial.
+            // happens to land on a musical partial. During warm-up it must be
+            // isolated, otherwise the first notes of a set would qualify.
             // ~80 ms of sustained climb above the peak's own history.
-            const bool expGrow    = cand[i].riseAge >= 60
+            const bool expGrow    = hardPass
+                                 && (isoOk || levelOk)
+                                 && cand[i].riseAge >= 60
                                  && cand[i].prominence > 12.0f;
 
             // A lone, growing peak is the real signature of a feedback mode.
-            const float isoNeed = live_ ? 8.0f : kIsolationDb;
-            const bool  isolated = ! smartActive || (cand[i].isolation >= isoNeed);
+            // Strong evidence (loud/growing) keeps its old sensitivity: SMART
+            // adds isolation and music checks to it; with SMART off it stays
+            // as responsive as before.
+            const bool  isolated  = ! smartActive || isoOk;
             const bool  lone      = isolated && (! musical || expGrow);
-            const bool growing    = lone && cand[i].growth > 1.5f && cand[i].age >= 24;
-            const bool veryLoud   = lone && cand[i].level > vLoudLin_  && cand[i].age >= 2;
-            const bool urgent     = lone && cand[i].level > urgentLin_ && cand[i].age >= 1;
+            // The steady path (sustained/cascade) is the one that used to turn
+            // every held musical partial into a hard notch. It now requires
+            // the peak to be isolated in its octave, unless it is loud enough
+            // to be a howl on its own. A masked howl is still caught by the
+            // loud/growing paths above.
+            const bool  steadyOk  = hardPass
+                                 && (isoOk || (levelOk && cand[i].level > vLoudLin_))
+                                 && (! musical || expGrow);
+            const bool growing    = hardPass && (isoOk || levelOk) && lone
+                                 && cand[i].growth > 1.5f && cand[i].age >= 24;
+            const bool veryLoud   = hardPass && lone && levelOk
+                                 && cand[i].level > vLoudLin_  && cand[i].age >= 2;
+            const bool urgent     = hardPass && lone && levelOk
+                                 && cand[i].level > urgentLin_ && cand[i].age >= 1;
             // Independent of the soft tier: a peak that simply stays there.
             const int sustainedFrames = live_ ? (int) (0.03 * fs_ / kHop)
                                               : (int) (0.10 * fs_ / kHop);
-            const bool sustained  = lone && cand[i].age >= sustainedFrames;
+            const bool sustained  = steadyOk && cand[i].age >= sustainedFrames;
             // Soft notches are holding it down but the peak is still loud:
             // escalate to a hard notch. Music (quiet peaks) never gets here.
             const int softIdx = softOverflowIndex (cand[i].freq);
@@ -1469,9 +1538,9 @@ private:
             // steady musical peaks are evicted from the soft tier long before.
             const bool cascade = (softIdx >= 0)
                               && (soft_[softIdx].lock >= (int) softCascadeFrames())
-                              && (cand[i].prominence >= thresholdFor (cand[i].freq, hardThresholdDb()))
+                              && hardPass
                               && (cand[i].level > 0.005f)
-                              && lone;
+                              && steadyOk;
 
             cand[i].escalated = growing || veryLoud || urgent || cascade;
 
@@ -1926,9 +1995,13 @@ private:
             const float isoNeed = live_ ? 8.0f : kIsolationDb;
 
             int sm = 0;
-            if ((smartActive && (hasHarmonics (cand[i].freq)
-                                 || harmonicSeries (cand[i].freq, cand[i].level, sm)
-                                 || cand[i].isolation < isoNeed))
+            // Isolation is a base requirement for the soft tier too: a musical
+            // partial has neighbours and is not a howl, so it must not fill the
+            // eight soft slots (which would also feed static promotions).
+            // CAPTURE may take anything; SMART adds the harmonic-comb checks.
+            if ((! capturing_ && cand[i].isolation < isoNeed)
+                || (smartActive && (hasHarmonics (cand[i].freq)
+                                    || harmonicSeries (cand[i].freq, cand[i].level, sm)))
                 || cand[i].age < 8                       // ignore transients
                 || cand[i].prominence < thresholdFor (cand[i].freq, softThresholdDb()))
             {

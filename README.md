@@ -26,7 +26,7 @@ the safety limiter remains.
 
 | Control | Range / default | Purpose |
 |---|---|---|
-| **SENS** (SOFT / HARD / STATIC / FAST) | 0…30 dB each; defaults 14.4 / 6.3 / 5.6 / 4.0; 30 = OFF | Per-tier prominence threshold. Lower = more sensitive. 95–500 Hz needs 25 % more, 2–18 kHz 30 % less. |
+| **SENS** (SOFT / HARD / STATIC / FAST) | 0…100 % each; defaults 52 / 79 / 81 / 87; **0 % = OFF** | Per-tier sensitivity: **more % = more sensitive** (left = less, right = more). 1–100 % maps linearly to 29.4–0 dB threshold. Band scaling: Studio low ×1.25 / high ×0.70, LIVE low ×0.90. |
 | **DEPTH** | 0…100 %, default 90 % | Notch depth at the centre. At 100 %: Hard/Fast −18 dB, Static ×0.65 (−11.7 dB), Soft −2.5 dB. 0 % = no cut. |
 | **HOLD** | 5 min … 10 h, logarithmic, default 30 min | How long a notch is kept after its peak disappears. |
 | **OUTPUT** | ±12 dB | Manual output trim. |
@@ -37,7 +37,7 @@ the safety limiter remains.
 | **Clear hard / Clear static** | — | Separate resets; soft notches are never cleared. |
 | **Mode** | Notch / Broadband / Hybrid | Default Hybrid. |
 | **LIVE** | on/off, default on | Faster triggers, Static/Fast tiers, duck in Hybrid. Off = Studio: slower, no Fast/Static, no duck in Hybrid. |
-| **SMART** | on/off, default off | Experimental detector: isolation + harmonic series + music protection. |
+| **SMART** | on/off, default off | Experimental music protection: harmonic-comb / remembered-fundamental checks on top of the base isolation test. |
 | **CAPTURE** | on/off | Ring-out: fills Hard/Static and locks them on exit. |
 | **Bypass** | on/off | Disables processing; analysis keeps running. |
 
@@ -53,17 +53,22 @@ Input → HP 100 Hz → 50 Hz notch → Soft ×8 → Fast ×6 → Hard ×12 / St
 ```
 
 Analysis: 4096-point FFT every 64 samples (1.3 ms at 48 kHz). Candidates are peaks
-above the tier threshold and above a locally smoothed floor; confirmation uses
-loudness relative to the programme level, growth, sustained isolation and the soft
-cascade. Remembered musical fundamentals protect overtones of real notes. During
-CAPTURE the level gates open and music protection is off; SMART optionally adds
-isolation/harmonic-comb checks.
+above the tier threshold and above a locally smoothed floor. **Isolation is a base
+requirement for every notch tier**: a peak must stand about 8 dB (LIVE) or 15 dB
+(Studio) above the strongest other peak within ±1 octave — a musical partial has
+neighbours, a howl does not. CAPTURE is exempt and takes anything. The steady path
+(sustained / soft cascade) also accepts a loud peak (above programme +3 dB); growth
+and loudness evidence can act without isolation. The HARD threshold gates every hard
+path, not just candidate admission. After start-up or a long break the programme
+level warms up for ~0.25 s before loudness gates are trusted, so the first notes of a
+set are not treated as howls. Remembered musical fundamentals protect overtones of
+real notes; SMART adds harmonic-comb checks on top.
 
 ### Tiers
 
 | Tier | Slots | Depth at DEPTH 100 % | Width | Behaviour |
 |---|---|---|---|---|
-| **Soft** | 8 | ≤ −2.5 dB (scaled by DEPTH) | Q ≈ 5 | ~10 ms attack, 100 ms hold, 600 ms release; always active; never locked |
+| **Soft** | 8 | ≤ −2.5 dB (scaled by DEPTH) | Q ≈ 5 | ~10 ms attack, 100 ms hold, 600 ms release; always active; never locked; isolated peaks only (except CAPTURE) |
 | **Hard** | 12 | −18 dB (default DEPTH 90 % → −16.2 dB) | Q ≈ 13, automatic | ~50 ms depth ramp, ~4 s release; created in CAPTURE and LIVE; repeat detection adds −6 dB, at most twice → max −30 dB |
 | **Static** | 12 | ×0.65 of Hard (−11.7 dB) | Q ≈ 13, automatic | LIVE: soft saturated for ≥0.8 s, or caught → released → caught within 3 s; can be promoted to Hard; repeats apply |
 | **Fast** | 6 | −18 dB | Q 20–40 above ~600 Hz; bandwidth ≥ ~15 Hz below (Q ≈ 12–13 at 180–200 Hz) | 8 ms attack, 1 s release; LIVE only, after first CAPTURE; may sit on top of a frozen notch when the peak is strong |
@@ -72,6 +77,9 @@ Notes:
 
 - **Hard** is the main path and the one filled during CAPTURE. **Static** is a gentler
   fallback for recurring resonances; when the peak is re-confirmed it moves to Hard.
+- **Isolation** is checked in every tier (except CAPTURE): soft/static/fast need the
+  peak to stand out in its octave; the steady hard path needs isolation or loudness,
+  while growing/loud/rapid-rise howls are caught without it.
 - **Fast** is the emergency layer: the only tier that can act on top of a locked bank.
 - The **50 Hz** notch is separate (−44 dB) and independent of DEPTH.
 - Hard/Static notches can be locked individually; a **manual** (palm) notch never
@@ -80,8 +88,9 @@ Notes:
   also locks Hard/Static only.
 - Release: an absent notch fades after HOLD. A peak just outside a notch widens it
   instead of spawning a second notch; notches that converge are merged.
-- **SMART** is experimental and off by default; it tightens music protection but still
-  produces occasional false notches on dense music. It is not required for normal use.
+- **SMART** is experimental and off by default; it adds harmonic-comb protection on top
+  of the base isolation check and still produces occasional false notches on dense
+  music. It is not required for normal use.
 
 **Makeup gain.** Automatic loudness compensation is capped at +6 dB and only moves
 when no notch is active and no feedback has been seen for ~5 s; it collapses otherwise.
@@ -98,7 +107,7 @@ pointers, phosphor-green spectrum.
 
 - **Buttons (left):** SENS, BROADBAND, NOTCHES, LIVE, SMART, CAPTURE.
 - **Knobs:** DEPTH, HOLD, OUTPUT, MIX.
-- **SENS panel:** SOFT / HARD / STATIC / FAST thresholds.
+- **SENS panel:** SOFT / HARD / STATIC / FAST sensitivity faders — left = less, right = more; 0 % = OFF; 1–100 % linear to the dB threshold.
 - **BROADBAND panel:** limiter THRESH (−24…0 dB, default 0 = off) / ATTACK (0…100 ms,
   default 10) / RELEASE (40…1000 ms, default 200), DUCK THR (−60…0 dB, default −40) /
   DUCK DEPTH (0…18 dB, default 12), transfer graph.
@@ -113,29 +122,30 @@ pointers, phosphor-green spectrum.
 
 ---
 
-## Verified performance (3.9.20)
+## Verified performance (3.9.21)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
-STUDIO (LIVE off) and LIVE. 8 scenarios in STUDIO, 12 in LIVE; all pass.
+STUDIO (LIVE off) and LIVE. 9 scenarios in STUDIO, 13 in LIVE; all pass.
 Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
 | Scenario | Result |
 |---|---|
-| Single howl @ 1000 Hz, Notch | **+73.6 dB** (notch 987 Hz, Q8) |
-| Two modes @ 960 + 2400 Hz, Hybrid | **+73.9 dB** (STUDIO) / **+73.8 dB** (LIVE) |
-| Broadband howl @ 960 Hz | **+32.5 dB** |
-| Low howl @ 200 Hz, Notch | **+74.6 dB** (notch 199 Hz, Q12) |
+| Single howl @ 1000 Hz, Notch | **+73.6 dB** (notch ~988 Hz, Q8) |
+| Two modes @ 960 + 2400 Hz, Hybrid | **+73.9 dB** |
+| Broadband howl @ 960 Hz | **+83.6 dB** (STUDIO) / **+30.9 dB** (LIVE) |
+| Low howl @ 200 Hz, Notch | **+74.6 dB** (notch ~200 Hz) |
 | Drifting howl 960 → 2880 Hz | **+73.8 dB** (2 notches) |
-| Music + feedback @ 1200 Hz | music **+0.1 dB** (STUDIO) / **−0.1 dB** (LIVE); one Hard notch (1182 / 1178 Hz) |
-| Automatic width after 6 s | Q ≥ 7, BW < 150 Hz (987 Hz, Q8, 123.3 Hz) |
+| Music + feedback @ 1200 Hz, SMART on | music **+0.5 dB** (STUDIO) / **+0.4 dB** (LIVE); one Hard notch (1185 / 1184 Hz) |
+| Music + feedback @ 1200 Hz, SMART off (default) | music **+0.6 dB** (STUDIO) / **+0.7 dB** (LIVE); one Hard notch (1187 / 1189 Hz); no Soft/Static on music |
+| Automatic width after 6 s | Q ≥ 7, BW < 150 Hz (988 Hz, Q8, 123.5 Hz) |
 | Self-cleaning (Hold 6 s) | all notches released |
-| LIVE, static-only (Hard/Fast OFF) | **+73.7 dB** (hard=0, static=2) |
-| LIVE, fast-only (capture armed, Hard/Static OFF) | **+60.0 dB** (fastPeak=3) |
-| LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.2 dB**; capture notch at 987 Hz stays locked |
+| LIVE, static-only (Hard/Fast OFF) | **+73.6 dB** (hard=0, static=1) |
+| LIVE, fast-only (capture armed, Hard/Static OFF) | **+61.1 dB** (fastPeak=3) |
+| LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.6 dB**; capture notch at 987 Hz stays locked |
 | LIVE, Lock on at 1 s, howl stops at 2 s | soft notch released; Lock does not freeze Soft |
 
 Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
-core); not re-measured for 3.9.20.
+core); not re-measured for 3.9.21.
 
 ---
 
@@ -177,7 +187,7 @@ cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after li
 
 CI (`.github/workflows/build.yml`) builds artifacts on every push:
 **CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
-Open the latest green run → **Artifacts**. No public release of 3.9.20 has been
+Open the latest green run → **Artifacts**. No public release of 3.9.21 has been
 published yet.
 
 ## Project layout
