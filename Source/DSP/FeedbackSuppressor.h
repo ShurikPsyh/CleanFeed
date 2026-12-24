@@ -1324,7 +1324,7 @@ private:
                 for (int k = k0; k <= k1; ++k) m = std::max (m, mag_[(size_t) k]);
 
                 const float db  = 20.0f * std::log10 (std::max (m, 1.0e-6f));
-                const float tgt = std::max (0.0f, std::min (1.0f, (db + 80.0f) / 80.0f));
+                const float tgt = std::max (0.0f, std::min (1.0f, (db + 50.0f) / 50.0f));
                 const float k   = (tgt > spec_[b]) ? 0.05f : 0.01f;   // calm display
                 spec_[b] += k * (tgt - spec_[b]);
             }

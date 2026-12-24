@@ -778,7 +778,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.24", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.25", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 
@@ -914,9 +914,9 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
     g.fillRect (plot);
 
     g.setFont (juce::FontOptions (8.0f));
-    for (int db = 0; db >= -80; db -= 20)
+    for (int db = 0; db >= -50; db -= 10)
     {
-        const float y = plot.getBottom() - (float) (db + 80) / 80.0f * plot.getHeight();
+        const float y = plot.getBottom() - (float) (db + 50) / 50.0f * plot.getHeight();
         g.setColour (juce::Colour (0xff1c2a20));
         g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
         g.setColour (juce::Colour (0xff5d6b5f));
@@ -962,7 +962,7 @@ void CleanFeedEditor::paintSpectrum (juce::Graphics& g)
             const float halfPx = std::max (2.5f, 0.5f * std::log2 (ratio) * pxPerLog);
             const float cx = plot.getX() + logPos (n.freq) * plot.getWidth();
             const float depthPx = juce::jlimit (0.0f, plot.getHeight(),
-                                                (std::max (0.0f, -n.depthDb) / 80.0f) * plot.getHeight());
+                                                (std::max (0.0f, -n.depthDb) / 50.0f) * plot.getHeight());
             const juce::Colour col = typeColour (n.type);
             const float lineA = on ? (n.type == 2 ? 0.45f : 0.85f) : 0.22f;
             const float fillA = on ? (n.type == 2 ? 0.05f : 0.13f) : 0.03f;

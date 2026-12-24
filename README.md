@@ -124,7 +124,7 @@ pointers, phosphor-green spectrum.
 - **Notch table:** fixed 38 rows (hard → static → soft → fast) with a frequency field,
   per-row lock (L) and palm (manual) button; rows never re-sort under the cursor.
   **Click the coloured type chip to switch that notch on/off** (off rows are dimmed).
-- **Spectrum:** 40 Hz … 16 kHz, live input curve, dB scale and frequency ticks.
+- **Spectrum:** 40 Hz … 16 kHz, live input curve, **0 … −50 dB** scale and frequency ticks.
   Notches are drawn as **bells**: x = frequency, width = f/Q, height = depth in dB
   (red = Hard, amber = Static, blue = Soft, green = Fast); off / non-applied notches
   are dimmed. There are no Q labels: the bell width *is* Q.
@@ -135,7 +135,7 @@ pointers, phosphor-green spectrum.
 
 ---
 
-## Verified performance (3.9.24)
+## Verified performance (3.9.25)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
 STUDIO (LIVE off) and LIVE. 11 scenarios in STUDIO, 15 in LIVE; all pass.
@@ -160,7 +160,7 @@ Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 | Per-notch switch: hard notch OFF at 1.5 s | cut released — suppression drops to +2.7 dB (howl returns) |
 
 Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
-core); not re-measured for 3.9.24.
+core); not re-measured for 3.9.25.
 
 ---
 
@@ -202,7 +202,7 @@ cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after li
 
 CI (`.github/workflows/build.yml`) builds artifacts on every push:
 **CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
-Open the latest green run → **Artifacts**. No public release of 3.9.24 has been
+Open the latest green run → **Artifacts**. No public release of 3.9.25 has been
 published yet.
 
 ## Project layout
