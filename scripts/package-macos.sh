@@ -44,8 +44,8 @@ trap 'rm -rf "$STAGE" "$ZIPSTAGE"' EXIT
 
 # ---- .pkg: installs VST3 + AU into /Library/Audio/Plug-Ins -----------------
 mkdir -p "$STAGE/Library/Audio/Plug-Ins/VST3" "$STAGE/Library/Audio/Plug-Ins/Components"
-ditto "$VST3" "$STAGE/Library/Audio/Plug-Ins/VST3/CleanFeed.vst3"
-ditto "$AU"   "$STAGE/Library/Audio/Plug-Ins/Components/CleanFeed.component"
+ditto --norsrc --noextattr "$VST3" "$STAGE/Library/Audio/Plug-Ins/VST3/CleanFeed.vst3"
+ditto --norsrc --noextattr "$AU"   "$STAGE/Library/Audio/Plug-Ins/Components/CleanFeed.component"
 # strip extended attributes / AppleDouble droppings so the payload is clean
 xattr -cr "$STAGE" 2>/dev/null || true
 find "$STAGE" -name '._*' -delete 2>/dev/null || true
@@ -57,8 +57,8 @@ pkgbuild --root "$STAGE" --identifier com.shorokhov.cleanfeed --version "$VER" \
 # ---- zip: manual install fallback (+ README) --------------------------------
 NAME="CleanFeed-$VER-macOS"
 mkdir -p "$ZIPSTAGE/$NAME"
-ditto "$VST3" "$ZIPSTAGE/$NAME/CleanFeed.vst3"
-ditto "$AU"   "$ZIPSTAGE/$NAME/CleanFeed.component"
+ditto --norsrc --noextattr "$VST3" "$ZIPSTAGE/$NAME/CleanFeed.vst3"
+ditto --norsrc --noextattr "$AU"   "$ZIPSTAGE/$NAME/CleanFeed.component"
 cat > "$ZIPSTAGE/$NAME/README.txt" <<TXT
 CleanFeed $VER — Feedback Suppressor
 macOS VST3 + AU, universal (arm64 + x86_64)
@@ -79,7 +79,7 @@ xattr -cr "$ZIPSTAGE" 2>/dev/null || true
 find "$ZIPSTAGE" -name '._*' -delete 2>/dev/null || true
 ZIP="$DIST/CleanFeed-$VER-macOS-VST3-AU.zip"
 rm -f "$ZIP"
-ditto -c -k --keepParent "$ZIPSTAGE/$NAME" "$ZIP"
+ditto -c -k --norsrc --noextattr --keepParent "$ZIPSTAGE/$NAME" "$ZIP"
 
 echo "pkg: $PKG"
 echo "zip: $ZIP"
