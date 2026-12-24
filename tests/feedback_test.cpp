@@ -71,7 +71,6 @@ struct Options
     float  depth       = 0.9f;
     float  holdMinutes = 5.0f;
     // Per-scenario overrides used by the tier-isolation tests.
-    bool   live        = false;
     bool   captureOn   = false;
     double captureOffAt = 0.0;
     float  softThr     = 14.4f;
@@ -112,7 +111,6 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     sup.setHardThresholdDb   (o.hardThr);
     sup.setStaticThresholdDb (o.staticThr);
     sup.setFastThresholdDb   (o.fastThr);
-    sup.setLiveMode (o.live);
     sup.setSmartDetector (o.smart);
     sup.setDepth (o.depth);
     sup.setHoldMinutes (o.holdMinutes);
@@ -298,15 +296,12 @@ static void report (const char* name, const Result& byp, const Result& act,
     }
 }
 
-int main (int argc, char** argv)
+int main()
 {
-    const bool liveMode = argc > 1 && argv[1][0] == 'l';
-    printf ("=== CleanFeed feedback-suppression test (%s) ===\n",
-            liveMode ? "LIVE" : "STUDIO");
+    printf ("=== CleanFeed feedback-suppression test ===\n");
 
     Options base;
     base.bypass = true;
-    base.live = liveMode;
 
     // --- 1. single howl, notch mode --------------------------------------
     {
@@ -323,23 +318,25 @@ int main (int argc, char** argv)
         report ("[hybrid] two modes @ 960 + 2400 Hz", runScenario (b), runScenario (a), 40.0);
     }
 
-    // --- 2b. duck in Hybrid: LIVE works, Studio (LIVE off) is disabled ----
+    // --- 2b. duck in Hybrid; CAPTURE disables it ---------------------------
     {
         Options b = base; b.freqs[0] = 960.0; b.delay = 100; b.mode = 2;
         Options a = b;    a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
-        report (liveMode ? "[hybrid+duck] LIVE: duck active"
-                         : "[hybrid+duck] Studio: duck disabled", byp, act, 40.0);
+        report ("[hybrid+duck] duck active in Hybrid", byp, act, 40.0);
         printf ("  peak duck reduction: %.1f dB   peak limiter: %.1f dB\n",
                 act.maxDuck, act.maxLimiter);
-        if (liveMode && act.maxDuck < 1.0f)
+        if (act.maxDuck < 1.0f)
         {
-            printf ("  FAIL: Hybrid + LIVE did not duck\n");
+            printf ("  FAIL: Hybrid did not duck\n");
             ++failures;
         }
-        if (! liveMode && act.maxDuck > 0.1f)
+        Options c = b; c.bypass = false; c.captureOn = true;
+        auto cap = runScenario (c);
+        printf ("  CAPTURE: peak duck reduction %.1f dB (must be 0)\n", cap.maxDuck);
+        if (cap.maxDuck > 0.1f)
         {
-            printf ("  FAIL: Hybrid + Studio ducked (should be LIVE only)\n");
+            printf ("  FAIL: duck ran during CAPTURE\n");
             ++failures;
         }
     }
@@ -444,8 +441,7 @@ int main (int argc, char** argv)
 
     // --- 6d. per-notch switch: disabling the hard notch releases the cut ---
     {
-        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
-        b.live = true; b.seconds = 3.0; b.disableAt = 1.5;
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0; b.seconds = 3.0; b.disableAt = 1.5;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
         const double red = dB (byp.rmsLast, act.rmsLast);
@@ -462,8 +458,7 @@ int main (int argc, char** argv)
 
     // --- 6e. manual Q + depth on a hard notch -------------------------------
     {
-        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
-        b.live = true; b.seconds = 3.0;
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0; b.seconds = 3.0;
         b.manualAt = 1.5; b.manualQ = 1.0f; b.manualDepthDb = -6.0f;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
@@ -485,8 +480,7 @@ int main (int argc, char** argv)
 
     // --- 6f. manual notch added by hand (UI double-click on the graph) ------
     {
-        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
-        b.live = true; b.seconds = 3.0; b.addAt = 1.5; b.addFreq = 1800.0f;
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0; b.seconds = 3.0; b.addAt = 1.5; b.addFreq = 1800.0f;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
         report ("[add] manual notch added at 1800 Hz at 1.5 s", byp, act, 30.0);
@@ -541,17 +535,15 @@ int main (int argc, char** argv)
         }
     }
 
-    // --- 9. static tier alone (LIVE, hard/fast OFF, Notch mode) ------------
-    if (liveMode)
+    // --- 9. static tier alone (hard/fast OFF, Notch mode) -------------------
     {
         Options b = base;
         b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
-        b.live = true;
         b.hardThr = 72.0f; b.fastThr = 72.0f;
         b.seconds = 3.0;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
-        report ("[static] LIVE, hard/fast OFF — static tier only @ 1000 Hz", byp, act, 20.0);
+        report ("[static] hard/fast OFF — static tier only @ 1000 Hz", byp, act, 20.0);
         printf ("  tiers: hard=%d static=%d soft=%d fastPeak=%d\n",
                 act.hardCount, act.staticCount, act.softCount, act.fastSeen);
         if (act.staticCount < 1 || act.hardCount != 0)
@@ -561,18 +553,16 @@ int main (int argc, char** argv)
         }
     }
 
-    // --- 10. fast tier alone (LIVE: ring-out armed, then hard/static OFF) ---
-    if (liveMode)
+    // --- 10. fast tier alone (ring-out armed, then hard/static OFF) ---------
     {
         Options b = base;
         b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
-        b.live = true;
         b.captureOn = true; b.captureOffAt = 0.5;
         b.hardThr = 72.0f; b.staticThr = 72.0f;
         b.seconds = 3.0;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
-        report ("[fast] LIVE, capture armed then hard/static OFF — fast tier only @ 1000 Hz",
+        report ("[fast] capture armed then hard/static OFF — fast tier only @ 1000 Hz",
                 byp, act, 20.0);
         printf ("  tiers: hard=%d static=%d soft=%d fastPeak=%d\n",
                 act.hardCount, act.staticCount, act.softCount, act.fastSeen);
@@ -584,17 +574,15 @@ int main (int argc, char** argv)
     }
 
     // --- 11. CAPTURE locks the ring-out bank; a new howl is still caught ----
-    if (liveMode)
     {
         Options b = base;
         b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
-        b.live = true;
         b.captureOn = true; b.captureOffAt = 1.0;
         b.seconds = 4.0;
         b.retuneAt = 1.5; b.retuneFreq = 3000.0;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
-        report ("[capture] LIVE ring-out @ 1000 Hz, then new howl @ 3000 Hz", byp, act, 20.0);
+        report ("[capture] ring-out @ 1000 Hz, then new howl @ 3000 Hz", byp, act, 20.0);
         printf ("  tiers: hard=%d static=%d soft=%d fastPeak=%d\n",
                 act.hardCount, act.staticCount, act.softCount, act.fastSeen);
         bool held1000 = false;
@@ -608,15 +596,14 @@ int main (int argc, char** argv)
     }
 
     // --- 12. Lock must not freeze Soft (soft stays dynamic) -----------------
-    if (liveMode)
     {
         Options a = base;
-        a.freqs[0] = 1000.0; a.delay = 48; a.mode = 0; a.live = true;
+        a.freqs[0] = 1000.0; a.delay = 48; a.mode = 0;
         a.hardThr = 72.0f; a.staticThr = 72.0f; a.fastThr = 72.0f;  // soft only
         a.seconds = 4.0; a.killAt = 2.0; a.lockAt = 1.0;
         a.bypass = false;
         auto r = runScenario (a);
-        printf ("\n[lock] LIVE, soft only; Lock on at 1 s, howl stops at 2 s\n");
+        printf ("\n[lock] soft only; Lock on at 1 s, howl stops at 2 s\n");
         printf ("  remaining notches: %d  soft: %d\n", r.notches, r.softCount);
         if (r.notches != 0 || r.softCount != 0)
         {

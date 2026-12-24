@@ -176,7 +176,6 @@ private:
     juce::TextButton modeHybridBtn { "HYBRID" };
     juce::TextButton bbBtn   { "SAFETY" };
     juce::TextButton listBtn { "NOTCHES" };
-    juce::TextButton liveBtn { "LIVE" };
     juce::TextButton smartBtn { "SMART" };
     juce::TextButton capBtn   { "CAPTURE" };
 
@@ -195,7 +194,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         aDepth, aHold, aOut, aMix, aSoft, aHard, aStatic, aFast, aBbThr, aBbAtk, aBbRel, aDuckThr, aDuckDepth;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
-        aBypass, aHum, aLock, aHp, aLive, aSmart, aCapture;
+        aBypass, aHum, aLock, aHp, aSmart, aCapture;
 
     juce::Label title, subtitle;
     juce::Rectangle<int> spectrumArea, bbGraphArea, sensCaptionArea, bbModeArea, detailArea;

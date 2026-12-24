@@ -537,7 +537,7 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     aDuckDepth = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>
                      (apvts, CleanFeedProcessor::ID_DUCK_DEPTH, duckDepth);
 
-    for (auto* b : { &sensBtn, &bbBtn, &listBtn, &liveBtn, &smartBtn, &capBtn })
+    for (auto* b : { &sensBtn, &bbBtn, &listBtn, &smartBtn, &capBtn })
     {
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
@@ -553,11 +553,9 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     modeNotchBtn.setTooltip  ("Notch mode: permanent bank off; soft/fast dynamic notches only");
     modeDuckBtn.setTooltip   ("Duck mode: duck + limiter; hard/static bank bypassed; soft/fast dynamics remain");
     modeHybridBtn.setTooltip ("Hybrid: notches + duck/limiter (default)");
-    liveBtn.setTooltip ("Live: faster triggers, fixed notches, safety duck. Studio is experimental.");
     smartBtn.setTooltip ("Harmonic / music protection, on by default. Turn off to compare or to ring out monitors (only hard notches, everything else off).");
     capBtn.setTooltip ("Ring-out: acquire every room mode, fix it, then switch to SHOW");
     capBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
-    liveBtn.setColour (juce::TextButton::textColourOnId, juce::Colour (kRed));
     sensBtn.setTooltip ("Sensitivity of the Soft / Hard / Static / Fast tiers (more % = more sensitive; 0 % = OFF)");
     bbBtn.setTooltip ("Safety: mode (Notch / Duck / Hybrid), limiter and duck");
     listBtn.setTooltip ("Show the notch list");
@@ -566,8 +564,6 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     bbBtn.onClick   = [this] { bbOpen_   = bbBtn.getToggleState();   updateWindow(); };
     listBtn.onClick = [this] { listOpen_ = listBtn.getToggleState(); updateWindow(); };
 
-    aLive = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
-                (apvts, CleanFeedProcessor::ID_LIVE, liveBtn);
     aSmart = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
                 (apvts, CleanFeedProcessor::ID_SMART, smartBtn);
     aCapture = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>
@@ -707,11 +703,10 @@ void CleanFeedEditor::setMode (int mode)
 void CleanFeedEditor::updateSafetyState()
 {
     const int modeNow = (int) apvts.getRawParameterValue (CleanFeedProcessor::ID_MODE)->load();
-    const bool liveNow = apvts.getRawParameterValue (CleanFeedProcessor::ID_LIVE)->load() > 0.5f;
     const bool capturing = apvts.getRawParameterValue (CleanFeedProcessor::ID_CAPTURE)->load() > 0.5f;
 
     limiterActive_ = (modeNow != 0) && ! capturing;
-    duckActive_    = ! capturing && (modeNow == 1 || (modeNow == 2 && liveNow));
+    duckActive_    = (modeNow != 0) && ! capturing;
 
     for (auto* s : { &bbThr, &bbAtk, &bbRel })
     {
@@ -996,8 +991,6 @@ void CleanFeedEditor::resized()
     left.removeFromTop (3);
     listBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
     left.removeFromTop (3);
-    liveBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
-    left.removeFromTop (3);
     smartBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
     left.removeFromTop (3);
     capBtn.setBounds (left.removeFromTop (22).reduced (0, 1));
@@ -1131,7 +1124,6 @@ void CleanFeedEditor::paint (juce::Graphics& g)
     {
         const int modeNow = (int) apvts.getRawParameterValue (CleanFeedProcessor::ID_MODE)->load();
         const bool capturing = apvts.getRawParameterValue (CleanFeedProcessor::ID_CAPTURE)->load() > 0.5f;
-        const bool liveNow = apvts.getRawParameterValue (CleanFeedProcessor::ID_LIVE)->load() > 0.5f;
         g.setColour (juce::Colour (kDim));
         g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
         g.drawText ("MODE", bbModeArea.getX(), bbModeArea.getY(), 46, 22,
@@ -1139,7 +1131,6 @@ void CleanFeedEditor::paint (juce::Graphics& g)
         juce::String hint;
         if (capturing) hint = "CAPTURE: hard only";
         else if (modeNow == 0) hint = "safety off";
-        else if (modeNow == 2 && ! liveNow) hint = "duck: LIVE only";
         if (hint.isNotEmpty())
         {
             g.setColour (juce::Colour (kDim).withAlpha (0.9f));
@@ -1193,7 +1184,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.27", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v4.0", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 

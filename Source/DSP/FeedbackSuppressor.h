@@ -346,7 +346,15 @@ public:
     void setFixedQ      (float q) { fixedQ_ = q; }   // 0 = automatic
     void setHoldMinutes (float m) { holdMinutes_ = std::max (0.1f, m); }
     void setOutputTrimDb (float db) { trimDb_ = db; }
-    void setDuckThresholdDb (float db) { duckThrDb_   = std::max (-60.0f, std::min (0.0f, db)); }
+    void setDuckThresholdDb (float db)
+    {
+        db = std::max (-60.0f, std::min (0.0f, db));
+        if (std::abs (db - duckThrDb_) > 1.0e-4f)
+        {
+            duckThrDb_ = db;
+            duckThrLin_ = std::pow (10.0f, duckThrDb_ / 20.0f);
+        }
+    }
     void setDuckDepthDb     (float db) { duckDepthDb_ = std::max (0.0f,   std::min (18.0f, db)); }
     float getDuckReductionDb()    const noexcept { return duckReductionDb_; }
     float getLimiterReductionDb() const noexcept { return limiterReductionDb_; }
@@ -367,7 +375,6 @@ public:
     void setNotchDepth   (int id, float db) { pushUi (UiCmd { CmdSetDepth, id, db, 0 }); }
     void addManualNotch  (float freq) { pushUi (UiCmd { CmdAddManual, 0, freq, 0 }); }
     void setHighPass (bool on) { hpOn_ = on; }
-    void setLiveMode (bool on) { live_ = on; }
     void setSmartDetector (bool on) { smart_ = on; }
     void setCapture (bool on)
     {
@@ -1016,7 +1023,6 @@ private:
     float  blendSm_     = 1.0f;   // smoothed, avoids clicks on knob moves
     bool   hum50_       = false;
     bool   hpOn_        = false;
-    bool   live_        = false;   // Live profile: fast, fixing, with safety duck
 
     // Adaptive thresholds: typical programme level over the last seconds.
     float  programDb_   = -60.0f;
@@ -1091,6 +1097,7 @@ private:
     float bbDuckTargetDb_ = 0.0f;
     float bbReductionDb_ = 0.0f;
     float duckThrDb_   = -40.0f;
+    float duckThrLin_  = 0.01f;   // 10^(duckThrDb_/20), cached
     float duckDepthDb_ = 12.0f;
     float lastFeedbackLevel_ = 0.0f;
     float duckReductionDb_ = 0.0f;
@@ -1110,17 +1117,11 @@ private:
     bool  staticEnabled() const { return staticThrDb_ < kThresholdOff; }
     bool  fastEnabled()   const { return fastThrDb_   < kThresholdOff; }
 
-    // 95–500 Hz: 25 % less sensitive (mud/rumble), 2–18 kHz: 30 % more.
+    // Live monitors live on low room modes, so the 95–500 Hz band is 10 % more
+    // sensitive; everything else is 1.0.
     float bandScale (float f) const noexcept
     {
-        // Live monitors live on low room modes, so LIVE must not be deaf there.
-        if (live_)
-        {
-            if (f >= 95.0f && f < 500.0f) return 0.90f;
-            return 1.0f;
-        }
-        if (f >= 95.0f && f < 500.0f)      return 1.25f;
-        if (f >= 2000.0f && f <= 18000.0f) return 0.70f;
+        if (f >= 95.0f && f < 500.0f) return 0.90f;
         return 1.0f;
     }
 
@@ -1253,11 +1254,11 @@ private:
 
     void updateBBDuckTarget()
     {
-        const bool duckAllowed = ! capturing_ && ((mode_ == Broadband) || live_);
-        if (mode_ == Notch || ! duckAllowed) { bbDuckTargetDb_ = 0.0f; return; }
+        // Duck is available in Duck and Hybrid modes; never in Notch or CAPTURE.
+        if (mode_ == Notch || capturing_) { bbDuckTargetDb_ = 0.0f; return; }
         const long holdFrames = (long) (0.9 * fs_ / kHop);
         const bool present = (frameCount_ - lastFeedbackFrame_) < holdFrames;
-        const bool loudEnough = lastFeedbackLevel_ > std::pow (10.0f, duckThrDb_ / 20.0f);
+        const bool loudEnough = lastFeedbackLevel_ > duckThrLin_;   // cached, no pow per frame
         bbDuckTargetDb_ = (present && loudEnough) ? -duckDepthDb_ : 0.0f;
     }
 
@@ -1573,20 +1574,29 @@ private:
             numCand = std::min (numCand + 1, kMaxCandidates);
         }
 
+        // SMART harmonic gate: the one and only music check, applied first to
+        // every candidate and therefore to every tier (soft, fast, hard, static).
+        // The SMART switch turns it on/off; CAPTURE bypasses it. The harmonic
+        // comb is evaluated once per candidate and reused for the reference net.
+        bool combHit[kMaxCandidates] {};
+        if (smart_ && ! capturing_)
+        {
+            for (int i = 0; i < numCand; ++i)
+            {
+                int cm = 0;
+                combHit[i] = hasHarmonics (cand[i].freq)
+                          || harmonicSeries (cand[i].freq, cand[i].level, cm);
+            }
+        }
+
         // Remember musical fundamentals so their overtones are protected too.
-        // With Smart on, the explicit harmonic/isolation checks already shield
-        // music, so the reference net is kept high-confidence: only a stable
-        // candidate may become a reference. An attack transient can land on
-        // any frequency, and remembering it would shadow a real howl sitting
-        // within 2.5 % of it for seconds. With Smart off this net is the main
-        // music protection, so it stays as sensitive as before.
+        // Only stable candidates become references (an attack transient could
+        // otherwise shadow a real howl sitting within 2.5 % of it for seconds);
+        // the same combHit is reused, so the harmonic test does not run twice.
         const int musicalMinAge = (int) (0.04 * fs_ / kHop);   // ≈ 40 ms
         for (int i = 0; i < numCand && ! capturing_ && smart_; ++i)
         {
-            if (cand[i].age < musicalMinAge) continue;
-            int cm = 0;
-            if (! hasHarmonics (cand[i].freq)
-                && ! harmonicSeries (cand[i].freq, cand[i].level, cm)) continue;
+            if (cand[i].age < musicalMinAge || ! combHit[i]) continue;
             int slot = -1;
             for (int m = 0; m < 6; ++m)
                 if (musical_[m].used
@@ -1612,20 +1622,9 @@ private:
             return false;
         };
 
-        // SMART harmonic gate: the one and only music check, applied first to
-        // every candidate and therefore to every tier (soft, fast, hard,
-        // static). The SMART switch turns it on/off; CAPTURE bypasses it. It
-        // combines the current harmonic series with the remembered fundamentals.
         if (smart_ && ! capturing_)
-        {
             for (int i = 0; i < numCand; ++i)
-            {
-                int cm = 0;
-                cand[i].musical = hasHarmonics (cand[i].freq)
-                               || harmonicSeries (cand[i].freq, cand[i].level, cm)
-                               || explainedByMusical (cand[i].freq);
-            }
-        }
+                cand[i].musical = combHit[i] || explainedByMusical (cand[i].freq);
 
         // Soft first tier: always-on, shallow, instant attack.
         updateSoftNotches (cand, numCand);
@@ -1656,7 +1655,7 @@ private:
             // peaks look urgent.
             const float vLoudFloor  = capturing_ ? 0.0f : 0.020f;   // ≈ −34 dBFS
             const float urgentFloor = capturing_ ? 0.0f : 0.0316f;  // ≈ −30 dBFS
-            const float isoNeed = kIsolationDb;   // 15 dB, also in LIVE
+            const float isoNeed = kIsolationDb;   // 15 dB base isolation
             const bool  isoOk     = cand[i].isolation >= isoNeed;
 
             // A peak climbing fast above its own history is a howl, but a note
@@ -1689,9 +1688,8 @@ private:
             const bool urgent     = hardPass && lone && levelOk
                                  && cand[i].level > urgentLin_ && cand[i].level > urgentFloor
                                  && cand[i].age >= 1;
-            // Independent of the soft tier: a peak that simply stays there.
-            const int sustainedFrames = live_ ? (int) (0.03 * fs_ / kHop)
-                                              : (int) (0.10 * fs_ / kHop);
+            // Independent of the soft tier: a peak that simply stays there (~30 ms).
+            const int sustainedFrames = (int) (0.03 * fs_ / kHop);
             const bool sustained  = steadyOk && cand[i].age >= sustainedFrames;
             // Soft notches are holding it down but the peak is still loud:
             // escalate to a hard notch. Music (quiet peaks) never gets here.
@@ -1832,14 +1830,9 @@ private:
 
             if (slot < 0)
             {
-                // Overflow only in Live, or when the hard bank is frozen — a
-                // fully fixed bank still needs room for something new, while
-                // Studio must not pile notches into the static slots.
-                bool frozen = false;
-                for (int n = 0; n < kHardSlots; ++n)
-                    if (notches_[n].active && notches_[n].locked) { frozen = true; break; }
-
-                if (! capturing_ && (live_ || frozen))
+                // Overflow: when all hard slots are full, a new mode may spill
+                // into the static slots (never in CAPTURE — it is hard-only).
+                if (! capturing_)
                     for (int n = kHardSlots; n < kMaxNotches; ++n)
                         if (! notches_[n].active) { slot = n; break; }
             }
@@ -2161,7 +2154,7 @@ private:
             // isolation is a base requirement for the soft tier too, so a
             // musical partial never fills the eight soft slots (or feeds static
             // promotions). CAPTURE may take anything.
-            const float isoNeed = kIsolationDb;   // 15 dB, also in LIVE
+            const float isoNeed = kIsolationDb;   // 15 dB base isolation
             if (cand[i].musical
                 || (! capturing_ && cand[i].isolation < isoNeed)
                 || cand[i].age < 8                       // ignore transients
@@ -2196,7 +2189,7 @@ private:
             const bool strained = sn.depth >= 0.99f
                 && cand[i].prominence >= thresholdFor (cand[i].freq, staticThresholdDb());
             sn.strain = strained ? std::min (sn.strain + 1, 100000) : 0;
-            if (live_ && staticEnabled() && ! sn.promoted && ! sn.manual
+            if (staticEnabled() && ! sn.promoted && ! sn.manual
                 && sn.strain >= (int) (0.8 * fs_ / kHop))
             {
                 sn.promoted = true;
@@ -2211,7 +2204,7 @@ private:
 
             // "Caught → released → caught again" within 3 s: this frequency
             // keeps coming back, so give it a static notch immediately.
-            if (live_ && staticEnabled() && ! sn.promoted && ! sn.manual)
+            if (staticEnabled() && ! sn.promoted && ! sn.manual)
             {
                 for (const auto& e : softEvents_)
                     if (e.used
@@ -2541,11 +2534,11 @@ private:
             if (f.depth <= 0.001f) f = FastNotch {};
         }
 
-        if (! live_ || capturing_ || ! capturedOnce_ || ! fastEnabled()) return;
+        if (capturing_ || ! capturedOnce_ || ! fastEnabled()) return;
 
         for (int i = 0; i < n; ++i)
         {
-            const float isoNeed = live_ ? 8.0f : kIsolationDb;
+            const float isoNeed = 8.0f;   // fast emergency tier is looser than the 15 dB base
             if (cand[i].musical) continue;
             if (cand[i].isolation < isoNeed || cand[i].age < 8) continue;
             if (cand[i].prominence < thresholdFor (cand[i].freq, fastThrDb_)) continue;

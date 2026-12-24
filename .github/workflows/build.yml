@@ -29,7 +29,12 @@ jobs:
           ref: 9.0.6
           path: JUCE
 
-      - name: Configure
+      - name: Configure (macOS universal)
+        if: runner.os == 'macOS'
+        run: cmake -S . -B Build -DJUCE_PATH="${{ github.workspace }}/JUCE" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
         run: cmake -S . -B Build -DJUCE_PATH="${{ github.workspace }}/JUCE" -DCMAKE_BUILD_TYPE=Release
 
       - name: Build VST3
@@ -42,45 +47,52 @@ jobs:
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
-          cd Build/CleanFeed_artefacts/Release
-          ditto -c -k --keepParent VST3/CleanFeed.vst3 CleanFeed-macOS-VST3.zip
-          ditto -c -k --keepParent AU/CleanFeed.component CleanFeed-macOS-AU.zip
-          ls -lh *.zip
+          chmod +x scripts/package-macos.sh
+          CLEANFEED_ART="$PWD/Build/CleanFeed_artefacts/Release" ./scripts/package-macos.sh
+          ls -lh dist
+
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        run: choco install innosetup -y --no-progress
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cd Build/CleanFeed_artefacts/Release
-          New-Item -ItemType Directory -Path pkg | Out-Null
-          Copy-Item -Recurse VST3/CleanFeed.vst3 pkg/
-          @"
-          CleanFeed 3.6.0 - Feedback Suppressor (Windows VST3, x86_64)
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(CleanFeed VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path pkg | Out-Null
+          Copy-Item -Recurse Build/CleanFeed_artefacts/Release/VST3/CleanFeed.vst3 pkg/
+          $readme = @"
+          CleanFeed $ver - Feedback Suppressor (Windows VST3, x86_64)
           ===========================================================
 
-          УСТАНОВКА
-          ---------
-          Распакуйте папку CleanFeed.vst3 (вместе с её содержимым) в:
+          Unsigned test build, not a public release.
 
-              C:\Program Files\Common Files\VST3\
+          INSTALL (installer)
+            Run CleanFeed-$ver-Windows-Setup.exe and follow the wizard. It copies
+            the VST3 bundle into C:\Program Files\Common Files\VST3\CleanFeed.vst3
+            and creates an uninstaller (Apps & features -> CleanFeed).
 
-          Получится  C:\Program Files\Common Files\VST3\CleanFeed.vst3\Contents\...
-          Важно: .vst3 - это ПАПКА, а не отдельный файл.
+          INSTALL (zip)
+            Unpack the whole CleanFeed.vst3 FOLDER into:
+                C:\Program Files\Common Files\VST3\
+            Result: C:\Program Files\Common Files\VST3\CleanFeed.vst3\Contents\...
+            Note: .vst3 is a FOLDER, not a single file.
 
-          Перезапустите DAW. Плагин: FX -> Restoration -> CleanFeed (Shorokhov Audio).
+          Restart the DAW. Plug-in: FX -> Restoration -> CleanFeed (Shorokhov Audio).
+          If SmartScreen warns about an unknown publisher, choose More info -> Run anyway.
+          "@
+          Set-Content pkg/README.txt -Value $readme -Encoding UTF8
+          Compress-Archive -Path pkg/* -DestinationPath "dist/CleanFeed-$ver-Windows-VST3.zip" -Force
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/O$PWD\dist" "packaging\windows\CleanFeed.iss"
+          Get-ChildItem dist | Format-Table Name, Length
 
-          Если Windows SmartScreen предупреждает о неизвестном издателе -
-          это нормально для неподписанной сборки: "Подробнее" -> "Выполнить в любом случае".
-          "@ | Set-Content pkg/README.txt -Encoding UTF8
-          Compress-Archive -Path pkg/* -DestinationPath CleanFeed-Windows-VST3.zip
-          Get-ChildItem *.zip | Format-Table Name, Length
-
-      - name: Upload artefacts
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: CleanFeed-${{ matrix.name }}
-          path: |
-            Build/CleanFeed_artefacts/Release/*.zip
+          path: dist/*
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -94,11 +106,11 @@ jobs:
           path: artifacts
 
       - name: Show files
-        run: find artifacts -type f -name '*.zip' -exec ls -lh {} \;
+        run: find artifacts -type f -exec ls -lh {} \;
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           name: CleanFeed ${{ github.ref_name }}
           generate_release_notes: true
-          files: artifacts/**/*.zip
+          files: artifacts/**/*

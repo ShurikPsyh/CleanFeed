@@ -128,7 +128,6 @@ CleanFeedProcessor::createParameterLayout()
 
     layout.add (std::make_unique<AudioParameterBool> (ID_HUM50, "50 Hz", false));
     layout.add (std::make_unique<AudioParameterBool> (ID_LOCK,  "Lock", false));
-    layout.add (std::make_unique<AudioParameterBool> (ID_LIVE,  "Live mode", true));
     layout.add (std::make_unique<AudioParameterBool> (ID_SMART, "Smart detector", true));
     layout.add (std::make_unique<AudioParameterBool> (ID_CAPTURE, "Capture", false));
     layout.add (std::make_unique<AudioParameterBool> (ID_HP,    "HP 100", false));
@@ -183,7 +182,6 @@ void CleanFeedProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (lockNow != lastLockState_) { engine.setLocked (lockNow); lastLockState_ = lockNow; }
     engine.setHighPass    (apvts.getRawParameterValue (ID_HP)->load() > 0.5f);
     engine.setMode        ((int) apvts.getRawParameterValue (ID_MODE)->load());
-    engine.setLiveMode    (apvts.getRawParameterValue (ID_LIVE)->load() > 0.5f);
     engine.setSmartDetector (apvts.getRawParameterValue (ID_SMART)->load() > 0.5f);
     engine.setCapture      (apvts.getRawParameterValue (ID_CAPTURE)->load() > 0.5f);
     engine.setBypass      (apvts.getRawParameterValue (ID_BYPASS)->load() > 0.5f);
@@ -240,6 +238,9 @@ void CleanFeedProcessor::setStateInformation (const void* data, int sizeInBytes)
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
     if (xml != nullptr && xml->hasTagName (apvts.state.getType()))
     {
+        // 4.0: the LIVE/Studio toggle is gone; old states simply run live.
+        if (xml->hasAttribute ("live")) xml->removeAttribute ("live");
+
         // Migrate old sensitivity scales to percent on the 72 dB range.
         const int sensVersion = xml->getIntAttribute ("sensPercent", 0);
         if (sensVersion < 3)

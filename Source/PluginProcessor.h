@@ -96,7 +96,6 @@ public:
     static constexpr const char* ID_MIX         = "mix";
     static constexpr const char* ID_HUM50       = "hum50";
     static constexpr const char* ID_LOCK        = "lock";
-    static constexpr const char* ID_LIVE        = "live";
     static constexpr const char* ID_SMART       = "smart";
     static constexpr const char* ID_CAPTURE     = "capture";
     static constexpr const char* ID_HP          = "highpass";
