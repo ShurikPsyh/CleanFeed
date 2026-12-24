@@ -80,6 +80,9 @@ struct Options
     float  fastThr     = 4.0f;
     double lockAt      = 0.0;     // press Lock at this time
     double disableAt   = 0.0;     // switch the first hard notch off at this time
+    double manualAt    = 0.0;     // set manual Q/depth on the first hard notch
+    float  manualQ     = 20.0f;
+    float  manualDepthDb = -6.0f;
 };
 
 struct Result
@@ -92,6 +95,8 @@ struct Result
     int    hardCount = 0, staticCount = 0, softCount = 0;
     int    fastCount = 0, fastSeen = 0;   // fastSeen = peak active count during the run
     float  hardF[8] {}, staticF[8] {}, softF[8] {};
+    bool   manualFound = false, manualFlag = false;
+    float  snapQ = 0.0f, snapDepthDb = 0.0f;
 };
 
 static Result runScenario (const Options& o, double fs = 48000.0)
@@ -122,7 +127,7 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     const int tailStart = total - (int) (fs * 0.5);
 
     float prevOut = 0.0f;
-    bool retuned = false, killed = false, capOff = false, lockApplied = false, disabled = false;
+    bool retuned = false, killed = false, capOff = false, lockApplied = false, disabled = false, manualApplied = false;
     int  maxFast = 0;
 
     for (int n = 0; n < total; ++n)
@@ -147,6 +152,19 @@ static Result runScenario (const Options& o, double fs = 48000.0)
         {
             sup.setLocked (true);
             lockApplied = true;
+        }
+        if (o.manualAt > 0.0 && ! manualApplied && n >= (int) (fs * o.manualAt))
+        {
+            dsp::FeedbackSuppressor::NotchInfo list[40];
+            const int cnt = sup.copyNotchList (list, 40);
+            for (int i = 0; i < cnt; ++i)
+                if (list[i].type == 0)
+                {
+                    sup.setNotchQ (list[i].id, o.manualQ);
+                    sup.setNotchDepth (list[i].id, o.manualDepthDb);
+                    manualApplied = true;
+                    break;
+                }
         }
         if (o.disableAt > 0.0 && ! disabled && n >= (int) (fs * o.disableAt))
         {
@@ -207,6 +225,19 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     sup.getHardNotchFreqs   (r.hardF, 8);
     sup.getStaticNotchFreqs (r.staticF, 8);
     sup.getSoftNotchFreqs   (r.softF, 6);
+    {
+        dsp::FeedbackSuppressor::NotchInfo list[40];
+        const int cnt = sup.copyNotchList (list, 40);
+        for (int i = 0; i < cnt; ++i)
+            if (list[i].type == 0)
+            {
+                r.manualFound = true;
+                r.manualFlag = list[i].manual;
+                r.snapQ = list[i].q;
+                r.snapDepthDb = list[i].depthDb;
+                break;
+            }
+    }
     return r;
 }
 
@@ -380,6 +411,29 @@ int main (int argc, char** argv)
             ++failures;
         }
         else printf ("  OK: the cut is released when the notch is switched off\n");
+    }
+
+    // --- 6e. manual Q + depth on a hard notch -------------------------------
+    {
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        b.live = true; b.seconds = 3.0;
+        b.manualAt = 1.5; b.manualQ = 20.0f; b.manualDepthDb = -6.0f;
+        Options a = b; a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        const double red = dB (byp.rmsLast, act.rmsLast);
+        printf ("\n[manual] hard notch Q -> 20.0, depth -> -6.0 dB at 1.5 s\n");
+        printf ("  bypass RMS %.4f  active RMS %.4f  suppression %+.1f dB\n",
+                byp.rmsLast, act.rmsLast, red);
+        printf ("  snapshot: manual=%d  Q=%.1f  depth=%.1f dB\n",
+                (int) act.manualFlag, act.snapQ, act.snapDepthDb);
+        if (! act.manualFound || ! act.manualFlag
+            || std::abs (act.snapQ - 20.0f) > 1.5f
+            || std::abs (act.snapDepthDb + 6.0f) > 1.0f)
+        {
+            printf ("  FAIL: manual Q/depth did not stick\n");
+            ++failures;
+        }
+        else printf ("  OK: manual Q/depth are applied and reported in the snapshot\n");
     }
 
     // --- 7. self-cleaning: howl stops, notches must fade away -------------

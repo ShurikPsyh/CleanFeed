@@ -24,8 +24,11 @@ public:
             for (int i = 0; i < 512; ++i)
             {
                 const double t = (blk * 512 + i) / 48000.0;
-                buf.setSample (0, i, (float) (0.05 * std::sin (2.0 * M_PI * 700.0 * t)
-                                            + 0.02 * std::sin (2.0 * M_PI * 2500.0 * t)));
+                float v = (float) (0.05 * std::sin (2.0 * M_PI * 700.0 * t)
+                                 + 0.02 * std::sin (2.0 * M_PI * 2500.0 * t));
+                if (t >= 3.02 && t < 3.04)           // short burst: Soft-tier only
+                    v += 0.16f * (float) std::sin (2.0 * M_PI * 6000.0 * t);
+                buf.setSample (0, i, v);
             }
             proc->processBlock (buf, midi);
         }
@@ -36,7 +39,11 @@ public:
         if (cf != nullptr && openPanels) cf->debugOpenPanels (true, true, true);
         ed->setSize (openPanels ? 1000 : 700, openPanels ? 670 : 520);
         ed->resized();
-        if (cf != nullptr && openPanels) cf->debugOpenPanels (true, true, true);
+        if (cf != nullptr && openPanels)
+        {
+            cf->debugOpenPanels (true, true, true);
+            cf->debugSelectFirstNotch();
+        }
 
         const int imgW = ed->getWidth() + 20;
         const int imgH = ed->getHeight() + 20;

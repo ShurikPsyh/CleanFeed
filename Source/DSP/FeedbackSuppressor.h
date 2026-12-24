@@ -363,6 +363,8 @@ public:
     void setNotchLocked (int id, bool l)  { pushUi (UiCmd { CmdSetLock, id, 0.0f, l ? 1 : 0 }); }
     void setNotchManual (int id, bool m)  { pushUi (UiCmd { CmdSetManual, id, 0.0f, m ? 1 : 0 }); }
     void setNotchEnabled (int id, bool e) { pushUi (UiCmd { CmdSetEnabled, id, 0.0f, e ? 1 : 0 }); }
+    void setNotchQ       (int id, float q) { pushUi (UiCmd { CmdSetQ, id, q, 0 }); }
+    void setNotchDepth   (int id, float db) { pushUi (UiCmd { CmdSetDepth, id, db, 0 }); }
     void setHighPass (bool on) { hpOn_ = on; }
     void setLiveMode (bool on) { live_ = on; }
     void setSmartDetector (bool on) { smart_ = on; }
@@ -674,7 +676,7 @@ private:
     // ---------------------------------------------------------------------
 
     // --- UI commands: message thread → audio thread ----------------------
-    enum UiCmdKind : int { CmdSetFreq, CmdSetLock, CmdSetManual, CmdLockAll, CmdSetEnabled };
+    enum UiCmdKind : int { CmdSetFreq, CmdSetQ, CmdSetDepth, CmdSetLock, CmdSetManual, CmdLockAll, CmdSetEnabled };
     struct UiCmd { int kind = 0; int id = 0; float f = 0.0f; int flag = 0; };
 
     static constexpr int kUiCmdMax = 64;
@@ -705,6 +707,31 @@ private:
         for (auto& n : soft_)    if (n.active && n.id == c.id) { sn = &n; break; }
         for (auto& n : fast_)    if (n.active && n.id == c.id) { fn = &n; break; }
 
+        auto freezeNotch = [this] (NotchFilter& n)
+        {
+            if (! n.depthManual)
+            {
+                n.manualDepthDb = (depthGainDb() * n.depthFactor + n.extraDb * depth_)
+                                * std::max (0.0f, std::min (1.0f, n.depthScale));
+                n.depthManual = true;
+                n.depthScale = 1.0f;
+                n.depthTarget = 1.0f;
+            }
+            n.manual = true;
+            n.locked = false;
+        };
+        auto freezeSoft = [this] (SoftNotch& s)
+        {
+            if (! s.depthManual)
+            {
+                s.manualDepthDb = softDepthDb() * std::max (0.0f, std::min (1.0f, s.depth));
+                s.depthManual = true;
+                s.depth = 1.0f;
+            }
+            s.manual = true;
+            s.locked = false;
+        };
+
         if (c.kind == CmdLockAll)
         {
             // Only the permanent Hard/Static bank can be locked. Soft and Fast
@@ -718,8 +745,39 @@ private:
 
         if (c.kind == CmdSetFreq)
         {
-            if (nt != nullptr) { nt->freq = f; nt->target = f; nt->manual = true; }
-            if (sn != nullptr) { sn->freq = f; sn->target = f; sn->manual = true; }
+            if (nt != nullptr) { nt->freq = f; nt->target = f; freezeNotch (*nt); }
+            if (sn != nullptr) { sn->freq = f; sn->target = f; freezeSoft (*sn); }
+            recomputeNotchCoeffs();
+            recomputeSoftCoeffs();
+        }
+        else if (c.kind == CmdSetQ)
+        {
+            const float q = std::max (0.5f, std::min (90.0f, c.f));
+            if (nt != nullptr) { freezeNotch (*nt); nt->qTarget = q; }
+            if (sn != nullptr) { freezeSoft (*sn); sn->q = q; }
+            if (fn != nullptr) fn->q = q;
+            recomputeNotchCoeffs();
+            recomputeSoftCoeffs();
+            recomputeFastCoeffs();
+        }
+        else if (c.kind == CmdSetDepth)
+        {
+            const float db = std::max (-36.0f, std::min (0.0f, c.f));
+            if (nt != nullptr)
+            {
+                freezeNotch (*nt);
+                nt->manualDepthDb = db;
+                nt->depthManual = true;
+                nt->depthScale = 1.0f;
+                nt->depthTarget = 1.0f;
+            }
+            if (sn != nullptr)
+            {
+                freezeSoft (*sn);
+                sn->manualDepthDb = db;
+                sn->depthManual = true;
+                sn->depth = 1.0f;
+            }
             recomputeNotchCoeffs();
             recomputeSoftCoeffs();
         }
@@ -731,8 +789,19 @@ private:
         }
         else if (c.kind == CmdSetManual)
         {
-            if (nt != nullptr) nt->manual = (c.flag != 0);
-            if (sn != nullptr) sn->manual = (c.flag != 0);
+            const bool on = c.flag != 0;
+            if (nt != nullptr)
+            {
+                if (on) freezeNotch (*nt);
+                else { nt->manual = false; nt->depthManual = false; }
+            }
+            if (sn != nullptr)
+            {
+                if (on) freezeSoft (*sn);
+                else { sn->manual = false; sn->depthManual = false; }
+            }
+            recomputeNotchCoeffs();
+            recomputeSoftCoeffs();
         }
         else if (c.kind == CmdSetEnabled)
         {
@@ -755,7 +824,9 @@ private:
             if (notches_[i].active)
             {
                 const auto& nt = notches_[i];
-                const float g = (gDb * nt.depthFactor + nt.extraDb * depth_)
+                const float g = nt.depthManual
+                              ? nt.manualDepthDb * std::max (0.0f, std::min (1.0f, nt.depthScale))
+                              : (gDb * nt.depthFactor + nt.extraDb * depth_)
                               * std::max (0.0f, std::min (1.0f, nt.depthScale));
                 tmp[n++] = NotchInfo { nt.id, nt.isStatic ? 1 : 0, i, nt.freq,
                                        nt.locked, nt.manual, nt.q, g, nt.enabled };
@@ -764,9 +835,11 @@ private:
             if (soft_[i].active)
             {
                 const auto& sn = soft_[i];
+                const float d = sn.depthManual
+                              ? sn.manualDepthDb
+                              : softDepthDb() * sn.depth;
                 tmp[n++] = NotchInfo { sn.id, 2, kMaxNotches + i, sn.freq,
-                                       sn.locked, sn.manual, sn.q,
-                                       softDepthDb() * sn.depth, sn.enabled };
+                                       sn.locked, sn.manual, sn.q, d, sn.enabled };
             }
         for (int i = 0; i < kFastNotches && n < (int) (sizeof (tmp) / sizeof (tmp[0])); ++i)
             if (fast_[i].active && fast_[i].depth > 0.05f)
@@ -795,8 +868,10 @@ private:
         bool  promoted = false;     // already handed over to the static tier
         int   id       = 0;         // stable identity for the UI
         bool  locked   = false;     // frozen: no release, no auto move
-        bool  manual   = false;     // frequency was set by the user
+        bool  manual   = false;     // user-owned: freq, Q and depth
         bool  enabled  = true;      // per-notch on/off
+        bool  depthManual = false;  // manual absolute depth
+        float manualDepthDb = 0.0f; // effective cut at centre (negative dB)
         bool  wasIsolated = false;  // the peak that created it was a lone howl
         float prominence  = 0.0f;   // peak strength when it was tracked
         int   strain      = 0;      // frames held at full depth with the peak still up
@@ -839,8 +914,10 @@ private:
         float prominence = 0.0f;
         int   id         = 0;         // stable identity for the UI
         bool  locked     = false;     // frozen: no refresh, release or deepening
-        bool  manual     = false;     // frequency was set by the user
+        bool  manual     = false;     // user-owned: freq, Q and depth
         bool  enabled    = true;      // per-notch on/off
+        bool  depthManual = false;    // manual absolute depth
+        float manualDepthDb = 0.0f;   // effective cut at centre (negative dB)
     };
 
     struct LimiterState
@@ -1661,10 +1738,9 @@ private:
                 NotchFilter& nb = notches_[best];
 
                 // Locked: the notch is frozen, no refresh and no deepening.
-                if (nb.locked)
+                if (nb.locked || nb.manual)
                 {
-                    // Frozen bank: the room map never changes after capture.
-                    // Any residual feedback is handled by the fast tier.
+                    // Locked or user-owned: no refresh, no boost, no release.
                     matched[best] = true;
                     continue;
                 }
@@ -2086,7 +2162,7 @@ private:
             const bool strained = sn.depth >= 0.99f
                 && cand[i].prominence >= thresholdFor (cand[i].freq, staticThresholdDb());
             sn.strain = strained ? std::min (sn.strain + 1, 100000) : 0;
-            if (live_ && staticEnabled() && ! sn.promoted
+            if (live_ && staticEnabled() && ! sn.promoted && ! sn.manual
                 && sn.strain >= (int) (0.8 * fs_ / kHop))
             {
                 sn.promoted = true;
@@ -2101,7 +2177,7 @@ private:
 
             // "Caught → released → caught again" within 3 s: this frequency
             // keeps coming back, so give it a static notch immediately.
-            if (live_ && staticEnabled() && ! sn.promoted)
+            if (live_ && staticEnabled() && ! sn.promoted && ! sn.manual)
             {
                 for (const auto& e : softEvents_)
                     if (e.used
@@ -2139,6 +2215,7 @@ private:
             SoftNotch& sn = soft_[s2];
             if (! sn.active) continue;
             if (sn.locked) continue;       // frozen by the user
+            if (sn.manual) continue;       // user-owned: stays until cleared
             if (! sn.enabled) continue;    // switched off by the user
             if (used[s2]) continue;
 
@@ -2378,7 +2455,9 @@ private:
             }
             }
 
-            const float g   = (gDb * nt.depthFactor + nt.extraDb * depth_)
+            const float g   = nt.depthManual
+                            ? nt.manualDepthDb * std::max (0.0f, std::min (1.0f, nt.depthScale))
+                            : (gDb * nt.depthFactor + nt.extraDb * depth_)
                             * std::max (0.0f, std::min (1.0f, nt.depthScale));
             const float amp = std::pow (10.0f, g / 20.0f);      // residual at centre
             coeffs_[n] = makeNotch (fs_, (double) nt.freq, (double) nt.q);
@@ -2534,7 +2613,9 @@ private:
             sn.freq += 0.5f * (sn.target - sn.freq);
             softCoeffs_[n] = makeNotch (fs_, (double) sn.freq, (double) sn.q);
 
-            const float g   = gDb * std::max (0.0f, std::min (1.0f, sn.depth));
+            const float g   = sn.depthManual
+                            ? sn.manualDepthDb
+                            : gDb * std::max (0.0f, std::min (1.0f, sn.depth));
             const float amp = std::pow (10.0f, g / 20.0f);
             softMix_[n]     = std::max (0.0f, std::min (0.9999f, 1.0f - amp));
         }

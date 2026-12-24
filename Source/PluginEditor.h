@@ -157,6 +157,7 @@ public:
 
     // dev/test helper: open the optional panels programmatically
     void debugOpenPanels (bool sens, bool bb, bool list);
+    void debugSelectFirstNotch();
 
 private:
     CleanFeedProcessor& proc;
@@ -166,6 +167,7 @@ private:
     juce::Slider depth, hold, output, mix;
     juce::Slider softThr, hardThr, staticThr, fastThr;
     juce::Slider bbThr, bbAtk, bbRel, duckThr, duckDepth;
+    juce::Slider selFreq, selQ, selDepth;
 
     juce::TextButton sensBtn { "SENS" };
     juce::TextButton modeNotchBtn  { "NOTCH" };
@@ -183,6 +185,9 @@ private:
     juce::TextButton   bypassButton { "BYPASS" };
     juce::TextButton   clearHardButton  { "Clear hard" };
     juce::TextButton   clearStaticButton { "Clear static" };
+    juce::TextButton   selOnBtn { "ON" };
+    juce::TextButton   selManualBtn { "MANUAL" };
+    juce::TextButton   selLockBtn { "LOCK" };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         aDepth, aHold, aOut, aMix, aSoft, aHard, aStatic, aFast, aBbThr, aBbAtk, aBbRel, aDuckThr, aDuckDepth;
@@ -190,7 +195,7 @@ private:
         aBypass, aHum, aLock, aHp, aLive, aSmart, aCapture;
 
     juce::Label title, subtitle;
-    juce::Rectangle<int> spectrumArea, bbGraphArea, sensCaptionArea, bbModeArea;
+    juce::Rectangle<int> spectrumArea, bbGraphArea, sensCaptionArea, bbModeArea, detailArea;
     std::unique_ptr<NotchListPanel> listPanel_;
 
     int  bbBlinkTick_ = 0;
@@ -203,10 +208,18 @@ private:
     bool limiterActive_ = true;
     bool duckActive_    = true;
 
+    int  selectedNotchId_ = 0;
+    int  detailType_ = -1;
+    bool hasSelection_ = false;
+    bool updatingDetail_ = false;
+    juce::String detailTitle_;
+
     void configureKnob (juce::Slider&, const juce::String& name,
                         double minV, double maxV, double midV, const juce::String& suffix);
     void configureFader (juce::Slider&);
     void setMode (int mode);
+    void selectNotch (int id);
+    void updateDetailPanel (bool force = false);
     void updateSafetyState();
     void updateWindow();
     void paintSpectrum (juce::Graphics&);

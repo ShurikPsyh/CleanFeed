@@ -34,7 +34,8 @@ Notch mode only the safety limiter remains.
 | **MIX** | 0…100 %, default 100 % | Dry/processed blend (smoothed); does not affect detection. |
 | **50 Hz** | on/off | Fixed 50 Hz notch at −44 dB, independent of DEPTH. Disabled while HP 100 Hz is on. |
 | **HP 100 Hz** | on/off | 4th-order high-pass (24 dB/oct) before the chain. |
-| **Lock** | on/off | Freezes the Hard/Static bank; Soft and Fast always stay dynamic. Leaving CAPTURE also locks Hard/Static only. |
+| **Lock** | on/off | Freezes the Hard/Static bank in the room map; Soft and Fast always stay dynamic. Global DEPTH still scales a locked notch. Leaving CAPTURE also locks Hard/Static only. |
+| **Manual** | per-notch (palm / selected strip) | User-owned notch: frequency, Q and absolute depth never move, repeat or release on their own; static promotion is off. Touching FREQ / Q / DEPTH in the selected strip switches the notch to Manual. |
 | **Clear hard / Clear static** | — | Separate resets; soft notches are never cleared. |
 | **Mode** | Notch / Duck / Hybrid (in the SAFETY panel) | Default Hybrid. |
 | **LIVE** | on/off, default on | Faster triggers, Static/Fast tiers, duck in Hybrid. Off = Studio: slower, no Fast/Static, no duck in Hybrid. |
@@ -88,8 +89,9 @@ Notes:
   (Q × 0.70, floor 4), so the loop cannot slip past the skirts.
 - **Fast** is the emergency layer: the only tier that can act on top of a locked bank.
 - The **50 Hz** notch is separate (−44 dB) and independent of DEPTH.
-- Hard/Static notches can be locked individually; a **manual** (palm) notch never
-  moves and its slot is never taken over.
+- Hard/Static notches can be locked individually; a **manual** (palm) notch is
+  user-owned: its frequency, Q and absolute depth never move, repeat or release on
+  their own, and its slot is never taken over.
 - **Lock** freezes Hard/Static only; Soft and Fast always stay dynamic. Leaving CAPTURE
   also locks Hard/Static only.
 - Release: an absent notch fades after HOLD. A peak just outside a notch widens it
@@ -124,21 +126,31 @@ pointers, phosphor-green spectrum.
 - **Notch table:** fixed 38 rows (hard → static → soft → fast) with a frequency field,
   per-row lock (L) and palm (manual) button; rows never re-sort under the cursor.
   **Click the coloured type chip to switch that notch on/off** (off rows are dimmed).
+  Click a row / its frequency / lock / palm to **select** it (amber highlight).
+- **Selected-notch strip** (under the spectrum, when NOTCHES is open): FREQ (100 Hz …
+  16 kHz), Q (Hard/Static 4…20, Soft 2…12, Fast 12…45), DEPTH (0…−36 dB; Soft 0…−12 dB),
+  and buttons **ON/OFF**, **MANUAL**, **LOCK**. Manual is user-owned (absolute depth,
+  no auto moves/repeats/release); Lock freezes the notch in the room map while global
+  DEPTH still scales it; Fast can only be switched or re-Q'd; Soft cannot be locked.
 - **Spectrum:** 40 Hz … 16 kHz, live input curve, **0 … −50 dB** scale and frequency ticks.
-  Notches are drawn as **bells**: x = frequency, width = f/Q, height = depth in dB
-  (red = Hard, amber = Static, blue = Soft, green = Fast); off / non-applied notches
-  are dimmed. There are no Q labels: the bell width *is* Q.
+  Notches are drawn as the **exact magnitude response of the real biquad notch**
+  (including the dry/wet mix that sets the depth), not a stylised Gaussian: x = log
+  frequency, y = attenuation in dB. Width and depth therefore match the filter
+  (red = Hard, amber = Static, blue = Soft, green = Fast); selected is brighter and
+  thicker, off / non-applied notches are dimmed. Soft is lifted slightly (minimum
+  3.5 dB visual depth) and drawn brighter so the shallow tier stays visible; there are
+  still no Q labels — the response shape shows Q.
 - **SAFETY button** flashes green while the duck works and red while the limiter
   works (~3 Hz), including while the panel is open.
-- Window: 700 × 570 px; opens to 1000 px wide for the notch list, taller with the
-  SENS / SAFETY panels.
+- Window: 700 × 570 px; opens to 1000 px wide for the notch list (+94 px for the
+  selected-notch strip), taller with the SENS / SAFETY panels.
 
 ---
 
-## Verified performance (3.9.25)
+## Verified performance (3.9.26)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
-STUDIO (LIVE off) and LIVE. 11 scenarios in STUDIO, 15 in LIVE; all pass.
+STUDIO (LIVE off) and LIVE. 12 scenarios in STUDIO, 16 in LIVE; all pass.
 Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
 | Scenario | Result |
@@ -158,9 +170,10 @@ Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 | LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.6 dB** (hard=3; soft/static off); capture notch at 987 Hz stays locked |
 | LIVE, Lock on at 1 s, howl stops at 2 s | soft notch released; Lock does not freeze Soft |
 | Per-notch switch: hard notch OFF at 1.5 s | cut released — suppression drops to +2.7 dB (howl returns) |
+| Manual Q / depth on a hard notch | snapshot: manual=1, Q=20.0, depth=−6.0 dB; suppression +29.2 dB |
 
 Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
-core); not re-measured for 3.9.25.
+core); not re-measured for 3.9.26.
 
 ---
 
@@ -202,7 +215,7 @@ cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after li
 
 CI (`.github/workflows/build.yml`) builds artifacts on every push:
 **CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
-Open the latest green run → **Artifacts**. No public release of 3.9.25 has been
+Open the latest green run → **Artifacts**. No public release of 3.9.26 has been
 published yet.
 
 ## Project layout
