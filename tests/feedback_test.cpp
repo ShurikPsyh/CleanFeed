@@ -396,7 +396,7 @@ int main (int argc, char** argv)
         Options b = base;
         b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
         b.live = true;
-        b.hardThr = 30.0f; b.fastThr = 30.0f;
+        b.hardThr = 72.0f; b.fastThr = 72.0f;
         b.seconds = 3.0;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
@@ -417,7 +417,7 @@ int main (int argc, char** argv)
         b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
         b.live = true;
         b.captureOn = true; b.captureOffAt = 0.5;
-        b.hardThr = 30.0f; b.staticThr = 30.0f;
+        b.hardThr = 72.0f; b.staticThr = 72.0f;
         b.seconds = 3.0;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
@@ -461,7 +461,7 @@ int main (int argc, char** argv)
     {
         Options a = base;
         a.freqs[0] = 1000.0; a.delay = 48; a.mode = 0; a.live = true;
-        a.hardThr = 30.0f; a.staticThr = 30.0f; a.fastThr = 30.0f;  // soft only
+        a.hardThr = 72.0f; a.staticThr = 72.0f; a.fastThr = 72.0f;  // soft only
         a.seconds = 4.0; a.killAt = 2.0; a.lockAt = 1.0;
         a.bypass = false;
         auto r = runScenario (a);

@@ -329,10 +329,10 @@ public:
     }
 
     // --- parameters -------------------------------------------------------
-    void setSoftThresholdDb   (float db) { softThrDb_   = std::max (0.0f, std::min (30.0f, db)); }
-    void setHardThresholdDb   (float db) { hardThrDb_   = std::max (0.0f, std::min (30.0f, db)); }
-    void setStaticThresholdDb (float db) { staticThrDb_ = std::max (0.0f, std::min (30.0f, db)); }
-    void setFastThresholdDb   (float db) { fastThrDb_   = std::max (0.0f, std::min (30.0f, db)); }
+    void setSoftThresholdDb   (float db) { softThrDb_   = std::max (0.0f, std::min (72.0f, db)); }
+    void setHardThresholdDb   (float db) { hardThrDb_   = std::max (0.0f, std::min (72.0f, db)); }
+    void setStaticThresholdDb (float db) { staticThrDb_ = std::max (0.0f, std::min (72.0f, db)); }
+    void setFastThresholdDb   (float db) { fastThrDb_   = std::max (0.0f, std::min (72.0f, db)); }
     float getSoftThresholdDb()   const noexcept { return softThrDb_; }
     float getHardThresholdDb()   const noexcept { return hardThrDb_; }
     float getStaticThresholdDb() const noexcept { return staticThrDb_; }
@@ -512,10 +512,12 @@ public:
         if (bypass_)
             return;
 
-        const bool useNotches = (mode_ != Broadband);
+        // CAPTURE is a ring-out: only hard notches run, no soft/fast/static,
+        // no duck and no user limiter (the safety limiter stays).
+        const bool useNotches = capturing_ || (mode_ != Broadband);
         // In Hybrid the duck is a fallback: it must not suppress the loop
         // before the notch tier has a chance to lock on.
-        const bool useBroadband = (mode_ != Notch);
+        const bool useBroadband = (mode_ != Notch) && ! capturing_;
         const int nch = std::min (numChannels, kMaxChannels);
 
         // Input level of this block (level proxy for the compensation).
@@ -564,23 +566,25 @@ public:
                     x += humMix_ * (yn - x);
                 }
 
-                for (int n = 0; n < kSoftNotches; ++n)
-                    if (soft_[n].active && soft_[n].depth > 0.001f)
-                    {
-                        const float yn = sst[n].process (x, softCoeffs_[n]);
-                        x += softMix_[n] * (yn - x);
-                    }
+                if (! capturing_)
+                    for (int n = 0; n < kSoftNotches; ++n)
+                        if (soft_[n].active && soft_[n].depth > 0.001f)
+                        {
+                            const float yn = sst[n].process (x, softCoeffs_[n]);
+                            x += softMix_[n] * (yn - x);
+                        }
 
-                for (int n = 0; n < kFastNotches; ++n)
-                    if (fast_[n].active && fast_[n].depth > 0.001f)
-                    {
-                        const float yn = fst[n].process (x, fastCoeffs_[n]);
-                        x += fastMix_[n] * (yn - x);
-                    }
+                if (! capturing_)
+                    for (int n = 0; n < kFastNotches; ++n)
+                        if (fast_[n].active && fast_[n].depth > 0.001f)
+                        {
+                            const float yn = fst[n].process (x, fastCoeffs_[n]);
+                            x += fastMix_[n] * (yn - x);
+                        }
 
                 if (useNotches)
                     for (int n = 0; n < kMaxNotches; ++n)
-                        if (notches_[n].active)
+                        if (notches_[n].active && (! capturing_ || n < kHardSlots))
                         {
                             const float yn = st[n].process (x, coeffs_[n]);
                             x += mix_[n] * (yn - x);
@@ -961,7 +965,7 @@ private:
     float softThresholdDb()   const { return softThrDb_;   }
     float hardThresholdDb()   const { return hardThrDb_;   }
     float staticThresholdDb() const { return staticThrDb_; }
-    static constexpr float kThresholdOff = 29.5f;
+    static constexpr float kThresholdOff = 72.0f;   // 0% = OFF
     bool  softEnabled()   const { return softThrDb_   < kThresholdOff; }
     bool  hardEnabled()   const { return hardThrDb_   < kThresholdOff; }
     bool  staticEnabled() const { return staticThrDb_ < kThresholdOff; }
@@ -1110,7 +1114,7 @@ private:
 
     void updateBBDuckTarget()
     {
-        const bool duckAllowed = (mode_ == Broadband) || (live_ && ! capturing_);
+        const bool duckAllowed = ! capturing_ && ((mode_ == Broadband) || live_);
         if (mode_ == Notch || ! duckAllowed) { bbDuckTargetDb_ = 0.0f; return; }
         const long holdFrames = (long) (0.9 * fs_ / kHop);
         const bool present = (frameCount_ - lastFeedbackFrame_) < holdFrames;
@@ -1647,6 +1651,10 @@ private:
                     nb.extraDb   -= 6.0f;
                     ++nb.boostCount;
                     nb.lastBoost  = frameCount_;
+                    // Third time the same mode comes back: also widen the bell,
+                    // so the loop cannot slip past the notch skirts.
+                    if (nb.boostCount >= 2 && ! nb.manual)
+                        nb.qTarget = std::max (4.0f, nb.qTarget * 0.70f);
                 }
 
                 nb.lastSeen   = frameCount_;
@@ -1660,10 +1668,10 @@ private:
             // A peak just outside an existing notch is the loop escaping through
             // the notch skirt. Grow that notch to cover both instead of adding a
             // second one — otherwise the two would chase each other forever.
-            if (best >= 0 && bestDist < 0.12f && ! notches_[best].manual)
+            if (best >= 0 && bestDist < 0.15f && ! notches_[best].manual)
             {
-                // Only a peak right next to the notch may widen it. The centre
-                // never moves: a placed notch is fixed.
+                // A peak next to the notch (same mode, slightly shifted) widens
+                // the bell. The centre never moves: a placed notch is fixed.
                 NotchFilter& nt = notches_[best];
                 nt.qTarget    = std::max (capturing_ ? 4.0f : 8.0f,
                                           std::min (12.0f, nt.qTarget) * 0.85f);
@@ -1692,7 +1700,7 @@ private:
                 for (int n = 0; n < kHardSlots; ++n)
                     if (notches_[n].active && notches_[n].locked) { frozen = true; break; }
 
-                if (live_ || frozen)
+                if (! capturing_ && (live_ || frozen))
                     for (int n = kHardSlots; n < kMaxNotches; ++n)
                         if (! notches_[n].active) { slot = n; break; }
             }
@@ -1806,7 +1814,7 @@ private:
             if (covered) continue;
 
             int slot = -1;
-            for (int n = 0; n < kMaxNotches; ++n) if (! notches_[n].active) { slot = n; break; }
+            for (int n = 0; n < kHardSlots; ++n) if (! notches_[n].active) { slot = n; break; }
             if (slot < 0) continue;
 
             NotchFilter& nt = notches_[slot];
@@ -1965,6 +1973,7 @@ private:
     // taken down a few dB before the hard stage has to act.
     void updateSoftNotches (const Candidate* cand, int n)
     {
+        if (capturing_) return;      // ring-out: hard notches only
         if (! softEnabled())         // threshold at max → no new soft notches
             return;
 
@@ -2367,6 +2376,7 @@ private:
     // Fast narrow first line for Live: instant catch, 1 s release.
     void updateFastNotches (const Candidate* cand, int n)
     {
+        if (capturing_) return;      // ring-out: hard notches only
         const float up   = (float) kHop / (float) (fs_ * 0.008);   // 8 ms attack
         const float down = (float) kHop / (float) (fs_ * 1.0);     // 1 s release
 

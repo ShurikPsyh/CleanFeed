@@ -4,19 +4,27 @@
 namespace
 {
     // Sensitivity is stored as a percentage: 0 % = OFF, 100 % = most sensitive
-    // (0 dB threshold). 1…100 % maps linearly onto 29.4…0 dB. The DSP keeps
-    // working in dB; band scaling still happens inside the engine.
+    // (0 dB threshold). 1…100 % maps linearly onto 71.3…0 dB, so 5 % is ~68 dB
+    // (nearly off) and the slider can really reject loud musical partials.
     float sensitivityToDb (float percent)
     {
-        if (percent <= 0.0f) return 30.0f;
-        return 29.4f * (100.0f - juce::jlimit (1.0f, 100.0f, percent)) / 99.0f;
+        if (percent <= 0.0f) return 72.0f;
+        return 72.0f * (100.0f - juce::jlimit (1.0f, 100.0f, percent)) / 100.0f;
     }
 
     float sensitivityToPercent (float db)
     {
-        if (db >= 29.5f) return 0.0f;
+        if (db >= 72.0f) return 0.0f;
         return juce::jlimit (1.0f, 100.0f,
-                             100.0f - 99.0f * juce::jlimit (0.0f, 29.4f, db) / 29.4f);
+                             100.0f - 100.0f * juce::jlimit (0.0f, 71.28f, db) / 72.0f);
+    }
+
+    // Migration of old states: dB (0…30, 30 = OFF) or percent on the old
+    // 29.4 dB scale (3.9.21/3.9.22).
+    float oldDbToNewPercent (float db)
+    {
+        if (db >= 29.5f) return 0.0f;
+        return sensitivityToPercent (db);
     }
 
     juce::AudioParameterFloatAttributes sensitivityAttributes()
@@ -52,19 +60,19 @@ CleanFeedProcessor::createParameterLayout()
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_SOFT_THR, "Soft sensitivity",
-        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 52.0f, sensitivityAttributes()));
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 80.0f, sensitivityAttributes()));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_HARD_THR, "Hard sensitivity",
-        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 79.0f, sensitivityAttributes()));
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 92.0f, sensitivityAttributes()));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_STATIC_THR, "Static sensitivity",
-        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 81.0f, sensitivityAttributes()));
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 93.0f, sensitivityAttributes()));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_FAST_THR, "Fast sensitivity",
-        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 87.0f, sensitivityAttributes()));
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 94.0f, sensitivityAttributes()));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ID_DUCK_THR, "Duck threshold",
@@ -222,8 +230,8 @@ void CleanFeedProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
-    // From 3.9.21 sensitivity is stored in percent; older states hold dB.
-    xml->setAttribute ("sensPercent", 2);
+    // Sensitivity scale: 3 = percent on the 72 dB range (3.9.23+).
+    xml->setAttribute ("sensPercent", 3);
     copyXmlToBinary (*xml, destData);
 }
 
@@ -232,13 +240,21 @@ void CleanFeedProcessor::setStateInformation (const void* data, int sizeInBytes)
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
     if (xml != nullptr && xml->hasTagName (apvts.state.getType()))
     {
-        // Migrate pre-3.9.21 states: sensitivity was in dB (0…30, 30 = OFF).
-        if (xml->getIntAttribute ("sensPercent", 0) < 2)
+        // Migrate old sensitivity scales to percent on the 72 dB range.
+        const int sensVersion = xml->getIntAttribute ("sensPercent", 0);
+        if (sensVersion < 3)
         {
             for (const char* id : { ID_SOFT_THR, ID_HARD_THR, ID_STATIC_THR, ID_FAST_THR })
-                if (xml->hasAttribute (id))
-                    xml->setAttribute (id, (double) sensitivityToPercent (
-                                                (float) xml->getDoubleAttribute (id)));
+            {
+                if (! xml->hasAttribute (id)) continue;
+                const float v = (float) xml->getDoubleAttribute (id);
+                float newP = 0.0f;
+                if (sensVersion < 2)
+                    newP = oldDbToNewPercent (v);                 // dB, 30 = OFF
+                else if (v > 0.0f)
+                    newP = oldDbToNewPercent (29.4f * (100.0f - juce::jlimit (1.0f, 100.0f, v)) / 99.0f);
+                xml->setAttribute (id, (double) newP);
+            }
         }
         apvts.replaceState (juce::ValueTree::fromXml (*xml));
     }
