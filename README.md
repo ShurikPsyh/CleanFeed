@@ -17,9 +17,14 @@ causal IIR path — zero latency. Three processing modes: Notch, Duck, Hybrid.
 | **Hybrid** (default) | Notches **plus** broadband safety (duck + limiter). | Live sound; default |
 
 The mode is selected in the **SAFETY** panel (NOTCH / DUCK / HYBRID). In Hybrid the
-duck is active in LIVE and disabled during CAPTURE; in Duck mode it is available
-whenever not capturing. The limiter runs in Duck and Hybrid (off during CAPTURE); in
-Notch mode only the safety limiter remains.
+duck is active in LIVE and disabled during CAPTURE and in Studio (LIVE off); in Duck
+mode it is available whenever not capturing. The limiter runs in Duck and Hybrid (off
+during CAPTURE); in Notch mode only the safety limiter remains.
+
+Duck is a **safety fallback, not a continuous compressor**: it engages for ~0.9 s after
+a confirmed feedback event whose level is above DUCK THR, then releases. In Hybrid the
+hard/static notches normally do the work, so the duck dip can be brief and masked by the
+notch; in Duck mode the hard/static bank is bypassed, so duck becomes the main defence.
 
 ---
 
@@ -159,7 +164,7 @@ pointers, phosphor-green spectrum.
 ## Verified performance (3.9.27)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
-STUDIO (LIVE off) and LIVE. 13 scenarios in STUDIO, 17 in LIVE; all pass.
+STUDIO (LIVE off) and LIVE. 14 scenarios in STUDIO, 18 in LIVE; all pass.
 Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
 | Scenario | Result |
@@ -178,6 +183,7 @@ Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 | LIVE, fast-only (capture armed, Hard/Static OFF) | **+56.3 dB** (fastPeak=3) |
 | LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.6 dB** (hard=3; soft/static off); capture notch at 987 Hz stays locked |
 | LIVE, Lock on at 1 s, howl stops at 2 s | soft notch released; Lock does not freeze Soft |
+| Hybrid duck @ 960 Hz | **LIVE: peak duck reduction 12.0 dB**; Studio: 0.0 dB (duck is LIVE-only in Hybrid; limiter 0 at default THRESH) |
 | Per-notch switch: hard notch OFF at 1.5 s | cut released — suppression drops to +2.7 dB (howl returns) |
 | Manual Q / depth on a hard notch | snapshot: manual=1, Q=1.0, depth=−6.0 dB; suppression +74.2 dB |
 | Manual notch added by hand (1800 Hz) | manual=1, enabled=1; notch at 1800 Hz (Q13), suppression +73.9 dB |

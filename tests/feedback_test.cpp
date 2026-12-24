@@ -97,6 +97,7 @@ struct Result
     int    hardCount = 0, staticCount = 0, softCount = 0;
     int    fastCount = 0, fastSeen = 0;   // fastSeen = peak active count during the run
     float  hardF[8] {}, staticF[8] {}, softF[8] {};
+    float  maxDuck = 0.0f, maxLimiter = 0.0f;
     bool   manualFound = false, manualFlag = false;
     float  snapQ = 0.0f, snapDepthDb = 0.0f;
     bool   addedFound = false, addedManual = false, addedEnabled = false;
@@ -133,6 +134,7 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     float prevOut = 0.0f;
     bool retuned = false, killed = false, capOff = false, lockApplied = false, disabled = false, manualApplied = false, added = false;
     int  maxFast = 0;
+    float maxDuck = 0.0f, maxLimiter = 0.0f;
 
     for (int n = 0; n < total; ++n)
     {
@@ -210,7 +212,12 @@ static Result runScenario (const Options& o, double fs = 48000.0)
 
         const float out = mic;
         prevOut = out;
-        if ((n & 255) == 0) maxFast = std::max (maxFast, sup.getFastNotchCount());
+        if ((n & 255) == 0)
+        {
+            maxFast = std::max (maxFast, sup.getFastNotchCount());
+            maxDuck = std::max (maxDuck, sup.getDuckReductionDb());
+            maxLimiter = std::max (maxLimiter, sup.getLimiterReductionDb());
+        }
 
         if (n > tailStart)
         {
@@ -231,6 +238,8 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     r.softCount   = sup.getSoftNotchCount();
     r.fastCount   = sup.getFastNotchCount();
     r.fastSeen    = maxFast;
+    r.maxDuck     = maxDuck;
+    r.maxLimiter  = maxLimiter;
     sup.getHardNotchFreqs   (r.hardF, 8);
     sup.getStaticNotchFreqs (r.staticF, 8);
     sup.getSoftNotchFreqs   (r.softF, 6);
@@ -312,6 +321,27 @@ int main (int argc, char** argv)
         b.delay = 100; b.mode = 2;
         Options a = b;    a.bypass = false;
         report ("[hybrid] two modes @ 960 + 2400 Hz", runScenario (b), runScenario (a), 40.0);
+    }
+
+    // --- 2b. duck in Hybrid: LIVE works, Studio (LIVE off) is disabled ----
+    {
+        Options b = base; b.freqs[0] = 960.0; b.delay = 100; b.mode = 2;
+        Options a = b;    a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        report (liveMode ? "[hybrid+duck] LIVE: duck active"
+                         : "[hybrid+duck] Studio: duck disabled", byp, act, 40.0);
+        printf ("  peak duck reduction: %.1f dB   peak limiter: %.1f dB\n",
+                act.maxDuck, act.maxLimiter);
+        if (liveMode && act.maxDuck < 1.0f)
+        {
+            printf ("  FAIL: Hybrid + LIVE did not duck\n");
+            ++failures;
+        }
+        if (! liveMode && act.maxDuck > 0.1f)
+        {
+            printf ("  FAIL: Hybrid + Studio ducked (should be LIVE only)\n");
+            ++failures;
+        }
     }
 
     // --- 3. broadband mode ------------------------------------------------

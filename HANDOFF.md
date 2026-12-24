@@ -212,7 +212,12 @@ y — дБ на шкале 0…−50; soft слегка приподнят (ми
   Q вручную от 1.0 (engine clamp 1..20; авто-полы 8/4 сохранены). Движок: `CmdAddManual`,
   `addManualNotch`; `CmdSetQ` clamp; тест 6e переведён на Q=1.0 (+74.2 дБ), добавлен 6f:
   ручной нотч 1800 Гц (Q13) → +73.9 дБ.
-- `tests/feedback_test.cpp` — **ALL TESTS PASSED**: 13 STUDIO + 17 LIVE.
+- **Duck в Hybrid (проверено тестом 2b):** LIVE on → пик duck-редукшена **12.0 дБ**;
+  LIVE off (Studio) → **0.0 дБ** (duck в Hybrid намеренно только LIVE; в CAPTURE тоже off);
+  лимитер при дефолтном THRESH=0 не работает. Duck — кратковременный fallback (~0.9 с после
+  подтверждённого фидбека); в Hybrid hard-нотч обычно успевает раньше, поэтому duck может быть
+  почти не слышен; в режиме Duck hard/static-банк обходится и duck становится основной защитой.
+- `tests/feedback_test.cpp` — **ALL TESTS PASSED**: 14 STUDIO + 18 LIVE (2b Hybrid duck LIVE/Studio).
 - **3.9.27** (native arm64 для Reaper): VST3 + AU установлены в `/Library/Audio/Plug-Ins`;
   `auval -v aufx ClnF Shrk` → **AU VALIDATION SUCCEEDED**. 3.9.19 собирался universal;
   его `dist`-zip удалён как тестовый. Установочные файлы — только к согласованному релизу.
