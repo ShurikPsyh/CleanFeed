@@ -71,10 +71,10 @@ absolute floors (−34 / −30 dBFS), so quiet speech peaks are not treated as h
 
 | Tier | Slots | Depth at DEPTH 100 % | Width | Behaviour |
 |---|---|---|---|---|
-| **Soft** | 8 | ≤ −2.5 dB (scaled by DEPTH) | Q ≈ 5 | ~10 ms attack, 100 ms hold, 600 ms release; always active; never locked; isolated peaks only; off during CAPTURE |
-| **Hard** | 12 | −18 dB (default DEPTH 90 % → −16.2 dB) | Q ≈ 13, automatic | ~50 ms depth ramp, ~4 s release; created in CAPTURE and LIVE; repeat detection adds −6 dB, at most twice → max −30 dB |
-| **Static** | 12 | ×0.65 of Hard (−11.7 dB) | Q ≈ 13, automatic | LIVE: soft saturated for ≥0.8 s, or caught → released → caught within 3 s; can be promoted to Hard; repeats apply |
-| **Fast** | 6 | −18 dB | Q 20–40 above ~600 Hz; bandwidth ≥ ~15 Hz below (Q ≈ 12–13 at 180–200 Hz) | 8 ms attack, 1 s release; LIVE only, after first CAPTURE; may sit on top of a frozen notch when the peak is strong |
+| **Soft** | 8 | ≤ −2.5 dB (scaled by DEPTH) | Q ≈ 5 (manual 1–12) | ~10 ms attack, 100 ms hold, 600 ms release; always active; never locked; isolated peaks only; off during CAPTURE |
+| **Hard** | 12 | −18 dB (default DEPTH 90 % → −16.2 dB) | Q ≈ 13, automatic (manual 1–20) | ~50 ms depth ramp, ~4 s release; created in CAPTURE and LIVE; repeat detection adds −6 dB, at most twice → max −30 dB |
+| **Static** | 12 | ×0.65 of Hard (−11.7 dB) | Q ≈ 13, automatic (manual 1–20) | LIVE: soft saturated for ≥0.8 s, or caught → released → caught within 3 s; can be promoted to Hard; repeats apply |
+| **Fast** | 6 | −18 dB | Q 20–40 above ~600 Hz; bandwidth ≥ ~15 Hz below (Q ≈ 12–13 at 180–200 Hz); manual 1–45 | 8 ms attack, 1 s release; LIVE only, after first CAPTURE; may sit on top of a frozen notch when the peak is strong |
 
 Notes:
 
@@ -123,15 +123,20 @@ pointers, phosphor-green spectrum.
   (−60…0 dB, default −40) / DUCK DEPTH (0…18 dB, default 12), transfer graph. Controls
   that are inactive for the current mode / LIVE / CAPTURE are dimmed; a hint shows
   “safety off”, “duck: LIVE only” or “CAPTURE: hard only”.
-- **Notch table:** fixed 38 rows (hard → static → soft → fast) with a frequency field,
-  per-row lock (L) and palm (manual) button; rows never re-sort under the cursor.
-  **Click the coloured type chip to switch that notch on/off** (off rows are dimmed).
-  Click a row / its frequency / lock / palm to **select** it (amber highlight).
-- **Selected-notch strip** (under the spectrum, when NOTCHES is open): FREQ (100 Hz …
-  16 kHz), Q (Hard/Static 4…20, Soft 2…12, Fast 12…45), DEPTH (0…−36 dB; Soft 0…−12 dB),
-  and buttons **ON/OFF**, **MANUAL**, **LOCK**. Manual is user-owned (absolute depth,
-  no auto moves/repeats/release); Lock freezes the notch in the room map while global
-  DEPTH still scales it; Fast can only be switched or re-Q'd; Soft cannot be locked.
+- **Notch table:** fixed 38 rows (hard → static → soft → fast), **numbered in list order**
+  (1, 2, 3…). The frequency is a **number in Hz**, not a fader: a single click selects the
+  row; **double-click lets you type a frequency** (Enter commits; 100 Hz … 16 kHz). Per-row
+  lock (L) and palm (manual) button; rows never re-sort under the cursor. **Click the
+  coloured type chip to switch that notch on/off** (off rows are dimmed). Click a row /
+  its number / Hz / lock / palm to **select** it (amber highlight).
+- **Selected-notch strip** (under the spectrum, when NOTCHES is open): **“SELECTED n / N”**
+  with **< >** arrows to step to the previous / next notch (wrap-around; the list scrolls
+  to it), FREQ (100 Hz … 16 kHz), Q (**1.0**…20 Hard/Static, **1.0**…12 Soft, **1.0**…45
+  Fast), DEPTH (0…−36 dB; Soft 0…−12 dB), and buttons **ON/OFF**, **MANUAL**, **LOCK**.
+  Q = 1.0 is available on manual notches; the automatic Q servo keeps its own floor.
+  Manual is user-owned (absolute depth, no auto moves/repeats/release); Lock freezes the
+  notch in the room map while global DEPTH still scales it; Fast can only be switched or
+  re-Q'd; Soft cannot be locked.
 - **Spectrum:** 40 Hz … 16 kHz, live input curve, **0 … −50 dB** scale and frequency ticks.
   Notches are drawn as the **exact magnitude response of the real biquad notch**
   (including the dry/wet mix that sets the depth), not a stylised Gaussian: x = log
@@ -139,7 +144,11 @@ pointers, phosphor-green spectrum.
   (red = Hard, amber = Static, blue = Soft, green = Fast); selected is brighter and
   thicker, off / non-applied notches are dimmed. Soft is lifted slightly (minimum
   3.5 dB visual depth) and drawn brighter so the shallow tier stays visible; there are
-  still no Q labels — the response shape shows Q.
+  still no Q labels — the response shape shows Q. **Click a notch on the graph to select
+  it** (the list opens and scrolls to it); click empty graph to deselect; **double-click
+  empty graph to add a manual Hard notch at that frequency** (free Hard slot, up to 12;
+  current hard depth and default Q; edit it immediately in the strip). Added notches are
+  user-owned (Manual) and never move or release on their own.
 - **SAFETY button** flashes green while the duck works and red while the limiter
   works (~3 Hz), including while the panel is open.
 - Window: 700 × 570 px; opens to 1000 px wide for the notch list (+94 px for the
@@ -147,10 +156,10 @@ pointers, phosphor-green spectrum.
 
 ---
 
-## Verified performance (3.9.26)
+## Verified performance (3.9.27)
 
 `./scripts/test-dsp.sh` builds and runs the offline acoustic-loop simulation twice:
-STUDIO (LIVE off) and LIVE. 12 scenarios in STUDIO, 16 in LIVE; all pass.
+STUDIO (LIVE off) and LIVE. 13 scenarios in STUDIO, 17 in LIVE; all pass.
 Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 
 | Scenario | Result |
@@ -170,10 +179,11 @@ Suppression = RMS reduction vs. bypass; default DEPTH 90 %.
 | LIVE, CAPTURE @ 1000 Hz → new howl @ 3000 Hz | **+73.6 dB** (hard=3; soft/static off); capture notch at 987 Hz stays locked |
 | LIVE, Lock on at 1 s, howl stops at 2 s | soft notch released; Lock does not freeze Soft |
 | Per-notch switch: hard notch OFF at 1.5 s | cut released — suppression drops to +2.7 dB (howl returns) |
-| Manual Q / depth on a hard notch | snapshot: manual=1, Q=20.0, depth=−6.0 dB; suppression +29.2 dB |
+| Manual Q / depth on a hard notch | snapshot: manual=1, Q=1.0, depth=−6.0 dB; suppression +74.2 dB |
+| Manual notch added by hand (1800 Hz) | manual=1, enabled=1; notch at 1800 Hz (Q13), suppression +73.9 dB |
 
 Earlier measurement on Apple silicon (stereo, 48 kHz): ≈69× real time (~1.4 % of one
-core); not re-measured for 3.9.26.
+core); not re-measured for 3.9.27.
 
 ---
 
@@ -215,7 +225,7 @@ cross-compiled from macOS. macOS bundles are stripped and ad-hoc signed after li
 
 CI (`.github/workflows/build.yml`) builds artifacts on every push:
 **CleanFeed-macOS-VST3.zip**, **CleanFeed-macOS-AU.zip**, **CleanFeed-Windows-VST3.zip**.
-Open the latest green run → **Artifacts**. No public release of 3.9.26 has been
+Open the latest green run → **Artifacts**. No public release of 3.9.27 has been
 published yet.
 
 ## Project layout

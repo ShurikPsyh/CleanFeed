@@ -81,8 +81,10 @@ struct Options
     double lockAt      = 0.0;     // press Lock at this time
     double disableAt   = 0.0;     // switch the first hard notch off at this time
     double manualAt    = 0.0;     // set manual Q/depth on the first hard notch
-    float  manualQ     = 20.0f;
+    float  manualQ     = 1.0f;
     float  manualDepthDb = -6.0f;
+    double addAt       = 0.0;     // add a manual notch at this time
+    float  addFreq     = 1800.0f;
 };
 
 struct Result
@@ -97,6 +99,8 @@ struct Result
     float  hardF[8] {}, staticF[8] {}, softF[8] {};
     bool   manualFound = false, manualFlag = false;
     float  snapQ = 0.0f, snapDepthDb = 0.0f;
+    bool   addedFound = false, addedManual = false, addedEnabled = false;
+    float  addedFreq = 0.0f;
 };
 
 static Result runScenario (const Options& o, double fs = 48000.0)
@@ -127,7 +131,7 @@ static Result runScenario (const Options& o, double fs = 48000.0)
     const int tailStart = total - (int) (fs * 0.5);
 
     float prevOut = 0.0f;
-    bool retuned = false, killed = false, capOff = false, lockApplied = false, disabled = false, manualApplied = false;
+    bool retuned = false, killed = false, capOff = false, lockApplied = false, disabled = false, manualApplied = false, added = false;
     int  maxFast = 0;
 
     for (int n = 0; n < total; ++n)
@@ -165,6 +169,11 @@ static Result runScenario (const Options& o, double fs = 48000.0)
                     manualApplied = true;
                     break;
                 }
+        }
+        if (o.addAt > 0.0 && ! added && n >= (int) (fs * o.addAt))
+        {
+            sup.addManualNotch (o.addFreq);
+            added = true;
         }
         if (o.disableAt > 0.0 && ! disabled && n >= (int) (fs * o.disableAt))
         {
@@ -229,12 +238,20 @@ static Result runScenario (const Options& o, double fs = 48000.0)
         dsp::FeedbackSuppressor::NotchInfo list[40];
         const int cnt = sup.copyNotchList (list, 40);
         for (int i = 0; i < cnt; ++i)
-            if (list[i].type == 0)
+            if (list[i].type == 0 && ! r.manualFound)
             {
                 r.manualFound = true;
                 r.manualFlag = list[i].manual;
                 r.snapQ = list[i].q;
                 r.snapDepthDb = list[i].depthDb;
+            }
+        for (int i = 0; i < cnt; ++i)
+            if (list[i].type == 0 && std::abs (list[i].freq - o.addFreq) < 8.0f && list[i].manual)
+            {
+                r.addedFound = true;
+                r.addedManual = list[i].manual;
+                r.addedEnabled = list[i].enabled;
+                r.addedFreq = list[i].freq;
                 break;
             }
     }
@@ -417,23 +434,42 @@ int main (int argc, char** argv)
     {
         Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
         b.live = true; b.seconds = 3.0;
-        b.manualAt = 1.5; b.manualQ = 20.0f; b.manualDepthDb = -6.0f;
+        b.manualAt = 1.5; b.manualQ = 1.0f; b.manualDepthDb = -6.0f;
         Options a = b; a.bypass = false;
         auto byp = runScenario (b), act = runScenario (a);
         const double red = dB (byp.rmsLast, act.rmsLast);
-        printf ("\n[manual] hard notch Q -> 20.0, depth -> -6.0 dB at 1.5 s\n");
+        printf ("\n[manual] hard notch Q -> 1.0, depth -> -6.0 dB at 1.5 s\n");
         printf ("  bypass RMS %.4f  active RMS %.4f  suppression %+.1f dB\n",
                 byp.rmsLast, act.rmsLast, red);
         printf ("  snapshot: manual=%d  Q=%.1f  depth=%.1f dB\n",
                 (int) act.manualFlag, act.snapQ, act.snapDepthDb);
         if (! act.manualFound || ! act.manualFlag
-            || std::abs (act.snapQ - 20.0f) > 1.5f
+            || std::abs (act.snapQ - 1.0f) > 0.7f
             || std::abs (act.snapDepthDb + 6.0f) > 1.0f)
         {
             printf ("  FAIL: manual Q/depth did not stick\n");
             ++failures;
         }
         else printf ("  OK: manual Q/depth are applied and reported in the snapshot\n");
+    }
+
+    // --- 6f. manual notch added by hand (UI double-click on the graph) ------
+    {
+        Options b = base; b.freqs[0] = 1000.0; b.delay = 48; b.mode = 0;
+        b.live = true; b.seconds = 3.0; b.addAt = 1.5; b.addFreq = 1800.0f;
+        Options a = b; a.bypass = false;
+        auto byp = runScenario (b), act = runScenario (a);
+        report ("[add] manual notch added at 1800 Hz at 1.5 s", byp, act, 30.0);
+        printf ("  added: found=%d manual=%d enabled=%d freq=%.0f Hz\n",
+                (int) act.addedFound, (int) act.addedManual, (int) act.addedEnabled,
+                act.addedFreq);
+        if (! act.addedFound || ! act.addedManual || ! act.addedEnabled
+            || std::abs (act.addedFreq - 1800.0f) > 8.0f)
+        {
+            printf ("  FAIL: manual notch was not created\n");
+            ++failures;
+        }
+        else printf ("  OK: manual hard notch created at the requested frequency\n");
     }
 
     // --- 7. self-cleaning: howl stops, notches must fade away -------------

@@ -365,6 +365,7 @@ public:
     void setNotchEnabled (int id, bool e) { pushUi (UiCmd { CmdSetEnabled, id, 0.0f, e ? 1 : 0 }); }
     void setNotchQ       (int id, float q) { pushUi (UiCmd { CmdSetQ, id, q, 0 }); }
     void setNotchDepth   (int id, float db) { pushUi (UiCmd { CmdSetDepth, id, db, 0 }); }
+    void addManualNotch  (float freq) { pushUi (UiCmd { CmdAddManual, 0, freq, 0 }); }
     void setHighPass (bool on) { hpOn_ = on; }
     void setLiveMode (bool on) { live_ = on; }
     void setSmartDetector (bool on) { smart_ = on; }
@@ -676,7 +677,7 @@ private:
     // ---------------------------------------------------------------------
 
     // --- UI commands: message thread → audio thread ----------------------
-    enum UiCmdKind : int { CmdSetFreq, CmdSetQ, CmdSetDepth, CmdSetLock, CmdSetManual, CmdLockAll, CmdSetEnabled };
+    enum UiCmdKind : int { CmdSetFreq, CmdSetQ, CmdSetDepth, CmdSetLock, CmdSetManual, CmdLockAll, CmdSetEnabled, CmdAddManual };
     struct UiCmd { int kind = 0; int id = 0; float f = 0.0f; int flag = 0; };
 
     static constexpr int kUiCmdMax = 64;
@@ -808,6 +809,39 @@ private:
             if (nt != nullptr) nt->enabled = (c.flag != 0);
             if (sn != nullptr) sn->enabled = (c.flag != 0);
             if (fn != nullptr) fn->enabled = (c.flag != 0);
+        }
+        else if (c.kind == CmdAddManual)
+        {
+            // Hand-placed notch: a Hard slot, user-owned, current hard depth.
+            int slot = -1;
+            for (int n = 0; n < kHardSlots; ++n) if (! notches_[n].active) { slot = n; break; }
+            if (slot < 0) return;
+            NotchFilter& nt = notches_[slot];
+            nt = NotchFilter {};
+            nt.active       = true;
+            nt.isStatic     = false;
+            nt.id           = nextId_++;
+            nt.freq         = nt.target = f;
+            nt.q            = nt.qTarget = defaultQ (f);
+            nt.depthLimit   = 1.0f;
+            nt.depthFactor  = 1.0f;
+            nt.depthScale   = 1.0f;
+            nt.depthTarget  = 1.0f;
+            nt.manual       = true;
+            nt.depthManual  = true;
+            nt.manualDepthDb = depthGainDb();
+            nt.locked       = false;
+            nt.enabled      = true;
+            nt.fromFeedback = false;
+            nt.firstSeen    = frameCount_;
+            nt.lastSeen     = frameCount_;
+            nt.prominence   = 0.0f;
+            nt.refMag       = 0.0f;
+            nt.peakMax      = 0.0f;
+            recomputeNotchCoeffs();
+            updateActiveCount();
+            publishSnapshot();
+            return;
         }
     }
 
@@ -2430,13 +2464,13 @@ private:
             if (nt.locked || nt.manual)
             {
                 nt.q += 0.30f * (nt.qTarget - nt.q);      // follow a widened Q
-                nt.q  = std::max (4.0f, std::min (20.0f, nt.q));
+                nt.q  = std::max (1.0f, std::min (20.0f, nt.q));
             }
             else
             {
             nt.freq += 0.35f * (nt.target - nt.freq);
             nt.q    += 0.30f * (nt.qTarget - nt.q);
-            nt.q     = std::max (4.0f, std::min (20.0f, nt.q));
+            nt.q     = std::max (1.0f, std::min (20.0f, nt.q));
 
             // Depth ramp: ~50 ms in, ~4 s out.
             const float upPerFrame   = (float) kHop / (float) (fs_ * 0.050);

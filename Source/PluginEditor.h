@@ -11,6 +11,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "PluginProcessor.h"
+#include <vector>
 
 // ===========================================================================
 // Look & feel: old hardware
@@ -188,6 +189,8 @@ private:
     juce::TextButton   selOnBtn { "ON" };
     juce::TextButton   selManualBtn { "MANUAL" };
     juce::TextButton   selLockBtn { "LOCK" };
+    juce::TextButton   selPrevBtn { "<" };
+    juce::TextButton   selNextBtn { ">" };
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>
         aDepth, aHold, aOut, aMix, aSoft, aHard, aStatic, aFast, aBbThr, aBbAtk, aBbRel, aDuckThr, aDuckDepth;
@@ -210,9 +213,13 @@ private:
 
     int  selectedNotchId_ = 0;
     int  detailType_ = -1;
+    int  detailIndex_ = 0, detailCount_ = 0;
     bool hasSelection_ = false;
     bool updatingDetail_ = false;
     juce::String detailTitle_;
+    bool pendingAdd_ = false;
+    int  pendingAddTicks_ = 0;
+    std::vector<int> pendingAddIds_;
 
     void configureKnob (juce::Slider&, const juce::String& name,
                         double minV, double maxV, double midV, const juce::String& suffix);
@@ -220,6 +227,12 @@ private:
     void setMode (int mode);
     void selectNotch (int id);
     void updateDetailPanel (bool force = false);
+    void navigateNotch (int dir);
+    void addNotchAt (float freq);
+    bool graphPointToFreq (juce::Point<int> pos, float& outFreq) const;
+    int  nearestGraphNotch (juce::Point<int> pos) const;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void updateSafetyState();
     void updateWindow();
     void paintSpectrum (juce::Graphics&);

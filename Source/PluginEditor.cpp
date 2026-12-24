@@ -18,6 +18,12 @@ namespace
 
     float logPos (float f) { return std::log (f / kFMin) / std::log (kFMax / kFMin); }
 
+    juce::Rectangle<float> spectrumPlotRect (juce::Rectangle<int> area)
+    {
+        auto p = area.toFloat();
+        return { p.getX() + 38.0f, p.getY() + 26.0f, p.getWidth() - 48.0f, p.getHeight() - 48.0f };
+    }
+
     juce::Colour typeColour (int type)
     {
         return type == 0 ? juce::Colour (kRed)
@@ -65,28 +71,64 @@ public:
 // ===========================================================================
 // One row of the notch list
 // ===========================================================================
+// The frequency is a number, not a fader: single click selects the row,
+// double click lets the user type a new frequency in Hz.
+// ===========================================================================
+class FreqLabel : public juce::Label
+{
+public:
+    std::function<void()> onSingleClick;
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.getNumberOfClicks() == 1 && onSingleClick) onSingleClick();
+    }
+};
+
 class NotchRow : public juce::Component
 {
 public:
+    static constexpr int kNumberW = 16;
+    static constexpr int kChipW = 46;
+
     NotchRow()
     {
-        addAndMakeVisible (freq);
+        addAndMakeVisible (freqLabel);
         addAndMakeVisible (lock);
         addAndMakeVisible (palm);
 
-        freq.setSliderStyle (juce::Slider::LinearHorizontal);
-        freq.setTextBoxStyle (juce::Slider::TextBoxRight, false, 66, 18);
-        freq.setRange (100.0, 20000.0, 1.0);
-        freq.setSkewFactorFromMidPoint (1200.0);
-        freq.setColour (juce::Slider::textBoxTextColourId, juce::Colour (kCream));
-        freq.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff151412));
-        freq.setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xff4a443b));
-        freq.onValueChange = [this]
+        freqLabel.setEditable (false, true, false);
+        freqLabel.setJustificationType (juce::Justification::centredLeft);
+        freqLabel.setFont (juce::FontOptions (12.0f));
+        freqLabel.setColour (juce::Label::textColourId, juce::Colour (kCream));
+        freqLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xff151412));
+        freqLabel.setColour (juce::Label::outlineColourId, juce::Colour (0xff4a443b));
+        freqLabel.setColour (juce::Label::textWhenEditingColourId, juce::Colour (kCream));
+        freqLabel.setColour (juce::Label::backgroundWhenEditingColourId, juce::Colour (0xff0b0d0b));
+        freqLabel.setColour (juce::Label::outlineWhenEditingColourId, juce::Colour (kAmber));
+        freqLabel.setBorderSize (juce::BorderSize<int> (0, 6, 0, 6));
+        freqLabel.setTooltip ("Click to select  ·  double-click to type a frequency in Hz");
+        freqLabel.onSingleClick = [this]
         {
-            if (! updating && onFreq) { touch(); onFreq (id, (float) freq.getValue()); }
+            touch();
+            if (onSelect) onSelect (id);
         };
-        freq.onDragStart = [this] { dragging_ = true; if (onSelect) onSelect (id); touch(); };
-        freq.onDragEnd   = [this] { dragging_ = false; touch(); };
+        freqLabel.onTextChange = [this]
+        {
+            if (updating) return;
+            const auto t = freqLabel.getText().trim();
+            const float v = (float) t.getFloatValue();
+            if (v <= 0.0f)
+            {
+                freqLabel.setText (juce::String (juce::roundToInt (shownFreq_)) + " Hz",
+                                   juce::dontSendNotification);
+                return;
+            }
+            const float f = juce::jlimit (100.0f, 16000.0f, v);
+            shownFreq_ = f;
+            touch();
+            if (onFreq) onFreq (id, f);
+        };
 
         lock.setButtonText ("L");
         lock.setClickingTogglesState (true);
@@ -112,37 +154,33 @@ public:
     std::function<void (int, bool)>  onEnabled;
     std::function<void (int)>        onSelect;
 
-    // True while the user is dragging or typing in this row: the list must
-    // not re-sort under the cursor or the row would bind to another notch.
+    // True while the user is typing in this row: the list must not re-sort
+    // or overwrite the field under the cursor.
     bool isBusy() const
     {
-        // Explicit drag state, with a time-based safety net so the list can
-        // never stay frozen if a drag-end event is lost.
         const auto dt = juce::Time::getMillisecondCounter() - lastTouch_;
-        return (dragging_ && dt < 3000) || dt < 400;
+        return freqLabel.isBeingEdited() || dt < 400;
     }
 
-    void refresh (const dsp::FeedbackSuppressor::NotchInfo& n)
+    void refresh (const dsp::FeedbackSuppressor::NotchInfo& n, int number)
     {
         updating = true;
         id   = n.id;
         type = n.type;
+        number_ = number;
+        shownFreq_ = n.freq;
         enabled_ = n.enabled;
         occupied = true;
         setAlpha (enabled_ ? 1.0f : 0.5f);
-        if (std::abs (freq.getValue() - (double) n.freq) > 0.5
-            && ! (dragging_ && freq.isMouseButtonDown()))
-            freq.setValue (n.freq, juce::dontSendNotification);
-        // Soft and Fast always stay dynamic: only Hard/Static can be locked.
-        // Fast has no manual mode; Hard/Static/Soft can be pinned by hand.
-        const bool canLock   = (type == 0 || type == 1);
-        const bool canManual = (type != 3);
-        lock.setToggleState (canLock && n.locked, juce::dontSendNotification);
-        palm.setToggleState (canManual && n.manual, juce::dontSendNotification);
-        freq.setEnabled (true);
-        lock.setEnabled (canLock);
-        palm.setEnabled (canManual);
-        freq.setVisible (true);
+        if (! freqLabel.isBeingEdited())
+            freqLabel.setText (juce::String (juce::roundToInt (n.freq)) + " Hz",
+                               juce::dontSendNotification);
+        lock.setToggleState ((type == 0 || type == 1) && n.locked, juce::dontSendNotification);
+        palm.setToggleState ((type != 3) && n.manual, juce::dontSendNotification);
+        freqLabel.setEnabled (true);
+        lock.setEnabled (type == 0 || type == 1);
+        palm.setEnabled (type != 3);
+        freqLabel.setVisible (true);
         lock.setVisible (true);
         palm.setVisible (true);
         updating = false;
@@ -158,14 +196,17 @@ public:
         updating = true;
         id = 0;
         type = -1;
+        number_ = 0;
+        shownFreq_ = 0.0f;
         enabled_ = true;
         selected_ = false;
         occupied = false;
         setAlpha (1.0f);
-        freq.setEnabled (false);
+        freqLabel.setText ({}, juce::dontSendNotification);
+        freqLabel.setEnabled (false);
+        freqLabel.setVisible (false);
         lock.setEnabled (false);
         palm.setEnabled (false);
-        freq.setVisible (false);
         lock.setVisible (false);
         palm.setVisible (false);
         lock.setToggleState (false, juce::dontSendNotification);
@@ -176,9 +217,9 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        // Click on the coloured type chip = switch this notch on/off.
         if (! occupied) return;
-        if (e.x < 52)
+        // Number column selects; the coloured type chip switches on/off.
+        if (e.x >= kNumberW && e.x < kNumberW + kChipW)
         {
             if (onEnabled) onEnabled (id, ! enabled_);
         }
@@ -188,7 +229,6 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        auto chip = getLocalBounds().removeFromLeft (50).reduced (2, 5).toFloat();
         if (occupied && selected_)
         {
             g.setColour (juce::Colour (kAmber).withAlpha (0.10f));
@@ -196,6 +236,17 @@ public:
             g.setColour (juce::Colour (kAmber).withAlpha (0.8f));
             g.fillRect (0, 4, 2, getHeight() - 8);
         }
+
+        if (number_ > 0)
+        {
+            g.setColour (selected_ ? juce::Colour (kAmber) : juce::Colour (kDim));
+            g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+            g.drawText (juce::String (number_), 0, 0, kNumberW - 1, getHeight(),
+                        juce::Justification::centred);
+        }
+
+        auto chip = juce::Rectangle<float> ((float) kNumberW + 2.0f, 5.0f,
+                                            (float) kChipW - 4.0f, (float) getHeight() - 10.0f);
         if (! occupied)
         {
             g.setColour (juce::Colour (0xff33302b));
@@ -219,22 +270,23 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        r.removeFromLeft (52);
+        r.removeFromLeft (kNumberW);
         lock.setBounds (r.removeFromRight (26).reduced (1, 3));
         palm.setBounds (r.removeFromRight (26).reduced (1, 3));
-        freq.setBounds (r.reduced (0, 1));
+        r.removeFromLeft (kChipW);
+        freqLabel.setBounds (r.reduced (2, 3));
     }
 
 private:
-    juce::Slider freq;
+    FreqLabel freqLabel;
     juce::TextButton lock;
     PalmButton palm;
-    int  id = 0, type = -1;
+    int  id = 0, type = -1, number_ = 0;
     bool occupied = false;
     bool enabled_ = true;
     bool selected_ = false;
     bool updating = false;
-    bool dragging_ = false;
+    float shownFreq_ = 0.0f;
     juce::uint32 lastTouch_ = 0;
 
     void touch() { lastTouch_ = juce::Time::getMillisecondCounter(); }
@@ -292,7 +344,7 @@ public:
         {
             if (n[i].slot < 0 || n[i].slot >= kRows) continue;
             auto& row = rows[n[i].slot];
-            if (! row->isBusy()) row->refresh (n[i]);
+            if (! row->isBusy()) row->refresh (n[i], i + 1);
         }
 
         for (int r = 0; r < kRows; ++r)
@@ -305,8 +357,19 @@ public:
     void setSelected (int id)
     {
         selectedId_ = id;
+        int rowIndex = -1;
         for (int r = 0; r < kRows; ++r)
-            rows[r]->setSelected (rows[r]->isOccupied() && rows[r]->rowId() == selectedId_);
+        {
+            const bool on = rows[r]->isOccupied() && rows[r]->rowId() == selectedId_;
+            rows[r]->setSelected (on);
+            if (on && rowIndex < 0) rowIndex = r;
+        }
+        if (rowIndex >= 0)
+        {
+            const int maxY = juce::jmax (0, content.getHeight() - viewport.getHeight());
+            viewport.setViewPosition (0, juce::jlimit (0, maxY,
+                rowIndex * 30 - viewport.getHeight() / 2 + 15));
+        }
     }
 
     std::function<void (int)> onSelect;
@@ -331,7 +394,7 @@ public:
                     juce::Justification::centredLeft);
         g.setColour (juce::Colour (kDim));
         g.setFont (juce::FontOptions (9.0f));
-        g.drawText (juce::String (lastCount_) + "  ·  type: on/off",
+        g.drawText (juce::String (lastCount_) + "  ·  select · type: on/off",
                     getLocalBounds().removeFromTop (26).reduced (10, 0),
                     juce::Justification::centredRight);
     }
@@ -573,6 +636,16 @@ CleanFeedEditor::CleanFeedEditor (CleanFeedProcessor& p)
     {
         if (selectedNotchId_ != 0) proc.setNotchLocked (selectedNotchId_, selLockBtn.getToggleState());
     };
+    for (auto* b : { &selPrevBtn, &selNextBtn })
+    {
+        b->setClickingTogglesState (false);
+        addChildComponent (*b);
+        b->setVisible (false);
+    }
+    selPrevBtn.setTooltip ("Previous notch in the list");
+    selNextBtn.setTooltip ("Next notch in the list");
+    selPrevBtn.onClick = [this] { navigateNotch (-1); };
+    selNextBtn.onClick = [this] { navigateNotch (1); };
     selFreq.onValueChange = [this]
     {
         if (! updatingDetail_ && selectedNotchId_ != 0)
@@ -675,8 +748,9 @@ void CleanFeedEditor::updateDetailPanel (bool force)
     dsp::FeedbackSuppressor::NotchInfo list[40];
     const int nl = proc.getNotchList (list, 40);
     const dsp::FeedbackSuppressor::NotchInfo* n = nullptr;
+    int selectedIndex = 0;
     for (int i = 0; i < nl; ++i)
-        if (list[i].id == selectedNotchId_) { n = &list[i]; break; }
+        if (list[i].id == selectedNotchId_) { n = &list[i]; selectedIndex = i; break; }
 
     if (n == nullptr && selectedNotchId_ != 0)
     {
@@ -692,19 +766,23 @@ void CleanFeedEditor::updateDetailPanel (bool force)
     if (! show)
     {
         for (auto* s : { &selFreq, &selQ, &selDepth }) s->setVisible (false);
-        for (auto* b : { &selOnBtn, &selManualBtn, &selLockBtn }) b->setVisible (false);
+        for (auto* b : { &selOnBtn, &selManualBtn, &selLockBtn, &selPrevBtn, &selNextBtn })
+            b->setVisible (false);
+        detailIndex_ = 0; detailCount_ = 0;
         if (changed || force) repaint();
         return;
     }
 
     updatingDetail_ = true;
+    detailIndex_ = selectedIndex + 1;
+    detailCount_ = nl;
     const int type = n->type;
     if (force || detailType_ != type)
     {
         detailType_ = type;
         selFreq.setRange (100.0, 16000.0, 1.0);
         selFreq.setSkewFactorFromMidPoint (1000.0);
-        const float qLo = (type <= 1) ? 4.0f : (type == 2 ? 2.0f : 12.0f);
+        const float qLo = 1.0f;                    // manual Q may go as low as 1.0
         const float qHi = (type <= 1) ? 20.0f : (type == 2 ? 12.0f : 45.0f);
         selQ.setRange (qLo, qHi, 0.1);
         selQ.setSkewFactor (1.0);
@@ -738,7 +816,9 @@ void CleanFeedEditor::updateDetailPanel (bool force)
         s->setAlpha (s->isEnabled() ? 1.0f : 0.35f);
         s->setVisible (show);
     }
-    for (auto* b : { &selOnBtn, &selManualBtn, &selLockBtn })
+    selPrevBtn.setEnabled (nl > 1);
+    selNextBtn.setEnabled (nl > 1);
+    for (auto* b : { &selOnBtn, &selManualBtn, &selLockBtn, &selPrevBtn, &selNextBtn })
     {
         b->setAlpha (b->isEnabled() ? 1.0f : 0.45f);
         b->setVisible (show);
@@ -749,6 +829,92 @@ void CleanFeedEditor::updateDetailPanel (bool force)
                  + juce::String (juce::roundToInt (n->freq)) + " Hz";
     updatingDetail_ = false;
     if (changed || force) repaint();
+}
+
+void CleanFeedEditor::navigateNotch (int dir)
+{
+    dsp::FeedbackSuppressor::NotchInfo list[40];
+    const int nl = proc.getNotchList (list, 40);
+    if (nl <= 0) return;
+    int idx = -1;
+    for (int i = 0; i < nl; ++i)
+        if (list[i].id == selectedNotchId_) { idx = i; break; }
+    idx = (idx < 0) ? 0 : (idx + dir + nl) % nl;
+    selectNotch (list[idx].id);
+}
+
+bool CleanFeedEditor::graphPointToFreq (juce::Point<int> pos, float& outFreq) const
+{
+    if (spectrumArea.isEmpty()) return false;
+    const auto plot = spectrumPlotRect (spectrumArea);
+    if (! plot.contains (pos.toFloat())) return false;
+    const float t = juce::jlimit (0.0f, 1.0f, ((float) pos.x - plot.getX()) / plot.getWidth());
+    outFreq = kFMin * std::pow (kFMax / kFMin, t);
+    return true;
+}
+
+int CleanFeedEditor::nearestGraphNotch (juce::Point<int> pos) const
+{
+    if (spectrumArea.isEmpty()) return 0;
+    const auto plot = spectrumPlotRect (spectrumArea);
+    if (! plot.contains (pos.toFloat())) return 0;
+    dsp::FeedbackSuppressor::NotchInfo list[40];
+    const int nl = proc.getNotchList (list, 40);
+    int bestId = 0;
+    float bestD = 18.0f;   // click radius in pixels
+    for (int i = 0; i < nl; ++i)
+    {
+        if (list[i].freq < kFMin || list[i].freq > kFMax) continue;
+        const float cx = plot.getX() + logPos (list[i].freq) * plot.getWidth();
+        const float d = std::abs (cx - (float) pos.x);
+        if (d <= bestD) { bestD = d; bestId = list[i].id; }
+    }
+    return bestId;
+}
+
+void CleanFeedEditor::addNotchAt (float freq)
+{
+    if (! listOpen_)
+    {
+        listOpen_ = true;
+        listBtn.setToggleState (true, juce::dontSendNotification);
+        updateWindow();
+    }
+    dsp::FeedbackSuppressor::NotchInfo list[40];
+    const int nl = proc.getNotchList (list, 40);
+    pendingAddIds_.clear();
+    for (int i = 0; i < nl; ++i) pendingAddIds_.push_back (list[i].id);
+    pendingAdd_ = true;
+    pendingAddTicks_ = 0;
+    proc.addManualNotch (juce::jlimit (100.0f, 16000.0f, freq));
+}
+
+void CleanFeedEditor::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.getNumberOfClicks() != 1) return;
+    float f = 0.0f;
+    if (! graphPointToFreq (e.getPosition(), f)) return;
+    const int id = nearestGraphNotch (e.getPosition());
+    if (id != 0)
+    {
+        if (! listOpen_)
+        {
+            listOpen_ = true;
+            listBtn.setToggleState (true, juce::dontSendNotification);
+            updateWindow();
+        }
+        selectNotch (id);
+    }
+    else if (selectedNotchId_ != 0)
+        selectNotch (0);
+}
+
+void CleanFeedEditor::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    float f = 0.0f;
+    if (! graphPointToFreq (e.getPosition(), f)) return;
+    if (nearestGraphNotch (e.getPosition()) != 0) return;   // selection, not adding
+    addNotchAt (f);
 }
 
 void CleanFeedEditor::updateWindow()
@@ -906,6 +1072,8 @@ void CleanFeedEditor::resized()
         selOnBtn.setBounds (bx, by, bw, 24); bx += bw + gap;
         selManualBtn.setBounds (bx, by, bw, 24); bx += bw + gap;
         selLockBtn.setBounds (bx, by, bw, 24);
+        selPrevBtn.setBounds (detailArea.getX() + 12, detailArea.getY() + 54, 26, 22);
+        selNextBtn.setBounds (detailArea.getX() + 42, detailArea.getY() + 54, 26, 22);
     }
     else
         detailArea = {};
@@ -997,18 +1165,19 @@ void CleanFeedEditor::paint (juce::Graphics& g)
         {
             g.setColour (juce::Colour (kDim));
             g.setFont (juce::FontOptions (10.0f));
-            g.drawText ("SELECT A NOTCH IN THE LIST TO EDIT FREQ / Q / DEPTH / MANUAL / LOCK",
+            g.drawText ("SELECT A NOTCH IN THE LIST OR ON THE GRAPH  ·  DOUBLE-CLICK EMPTY GRAPH TO ADD",
                         detailArea.reduced (12, 0), juce::Justification::centred);
         }
         else
         {
             g.setColour (juce::Colour (kDim));
             g.setFont (juce::FontOptions (8.0f, juce::Font::bold));
-            g.drawText ("SELECTED", detailArea.getX() + 12, detailArea.getY() + 22, 90, 10,
+            g.drawText ("SELECTED  " + juce::String (detailIndex_) + " / " + juce::String (detailCount_),
+                        detailArea.getX() + 12, detailArea.getY() + 18, 92, 10,
                         juce::Justification::centredLeft);
             g.setColour (juce::Colour (kCream));
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-            g.drawText (detailTitle_, detailArea.getX() + 12, detailArea.getY() + 36, 90, 14,
+            g.drawText (detailTitle_, detailArea.getX() + 12, detailArea.getY() + 32, 92, 14,
                         juce::Justification::centredLeft);
             for (auto* s : { &selFreq, &selQ, &selDepth })
             {
@@ -1024,7 +1193,7 @@ void CleanFeedEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff6b6252));
     g.setFont (juce::FontOptions (9.0f));
-    g.drawText ("v3.9.26", juce::Rectangle<int> (kMargin, 62, 120, 12),
+    g.drawText ("v3.9.27", juce::Rectangle<int> (kMargin, 62, 120, 12),
                 juce::Justification::topLeft);
 }
 
@@ -1400,6 +1569,20 @@ void CleanFeedEditor::timerCallback()
             bbBtn.repaint();
         bbWasActive_ = active;
         bbBtnWasActive_ = (active && bbBlink_);
+    }
+
+    if (pendingAdd_)
+    {
+        dsp::FeedbackSuppressor::NotchInfo list[40];
+        const int nl = proc.getNotchList (list, 40);
+        bool done = false;
+        for (int i = 0; i < nl && ! done; ++i)
+        {
+            bool known = false;
+            for (int id : pendingAddIds_) if (id == list[i].id) { known = true; break; }
+            if (! known) { pendingAdd_ = false; done = true; selectNotch (list[i].id); }
+        }
+        if (! done && ++pendingAddTicks_ > 12) pendingAdd_ = false;   // no free hard slot
     }
 
     updateDetailPanel();
