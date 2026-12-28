@@ -11,7 +11,7 @@ VST3 + AU (macOS) и VST3 (Windows), JUCE 9.0.6, CMake.
 - Репозиторий: `https://github.com/ShurikPsyh/CleanFeed` (remote `origin`, ветка `main`)
 - Вендор: **Shorokhov Audio** · код: `ClnF` / `Shrk` · bundle: `com.shorokhov.cleanfeed`
 - VST3 категории: `Fx`, `Restoration` (в Reaper подкатегории не показываются — это его особенность, не баг)
-- Текущая версия в исходниках: **4.0** (локальная сборка для Reaper; код готов к пушу в `main`;
+- Текущая версия в исходниках: **4.0** (код в `main`, HEAD `8d2b7f6`; сборка для Reaper;
   GitHub-релиз НЕ создавать — пользователь ещё тестирует). 3.9.18–3.9.27 — локальные коммиты.
 - Последний публичный релиз — **v3.6.0** (старый, не рекомендуется). Теги v3.7.0+ остались, но релизы удалены — **не публиковать без явного согласия**.
 - **Публикация 4.0:** запушено в `main` (HEAD `7cf509e`, 24.12.2026) — **без тега и релиза**;
@@ -262,8 +262,18 @@ y — дБ на шкале 0…−50; soft слегка приподнят (ми
 - **README/HANDOFF** обновлены под 4.0; версия в CMake/UI — **4.0**.
 - **Артефакты 4.0 в `dist/`** (SHA256 — в `dist/CleanFeed-4.0-SHA256SUMS.txt`):
   `CleanFeed-4.0-macOS.pkg` (universal VST3+AU, unsigned), `CleanFeed-4.0-macOS-VST3-AU.zip`,
-  `CleanFeed-4.0-Windows-Setup.exe` (Inno, PE32), `CleanFeed-4.0-Windows-VST3.zip`.
-  GitHub Actions run: https://github.com/ShurikPsyh/CleanFeed/actions/runs/51497566155
+  `CleanFeed-4.0-Windows-Setup.exe`, `CleanFeed-4.0-Windows-Setup-NoLoader.zip`,
+  `CleanFeed-4.0-Windows-VST3.zip` (с `Install.bat`).
+- **Фикс Windows-установщика (Error 267 «The directory name is invalid»):** первый Setup
+  (32-битный SetupLdr) у пользователя упал на распаковке движка в `%TEMP%`; вероятные причины —
+  политики/антивирус/редирект TEMP, запуск из сети/Telegram. Сделано: (1) стандартный Setup теперь
+  `SetupArchitecture=x64` + `UseSetupLdr=x64` (без 32-битного temp-хелпера); (2) fallback
+  `-NoLoader.zip`: `Setup.exe` + `Setup-0.bin` + `Setup-1.bin`, `UseSetupLdr=no` — вообще без
+  копирования/запуска из TEMP; (3) в VST3-zip добавлен `Install.bat` (Run as administrator);
+  (4) CI молча ставит standard и NoLoader на Windows-раннере и проверяет путь VST3; (5) README
+  объясняет Error 267 и варианты. Версия/код плагина не менялись (4.0). CI run для фикса:
+  https://github.com/ShurikPsyh/CleanFeed/actions/runs/52382592614 (Windows; macOS-раннеры
+  по-прежнему в очереди/отменяются GitHub-ом).
 
 ## Что дальше (план)
 

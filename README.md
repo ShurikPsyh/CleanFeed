@@ -255,12 +255,23 @@ the installers to the latest run → **Actions → build → Artifacts**:
 
 - **CleanFeed-4.0-macOS.pkg** — universal VST3 + AU installer (arm64 + x86_64)
 - **CleanFeed-4.0-macOS-VST3-AU.zip** — same bundles, manual install
-- **CleanFeed-4.0-Windows-Setup.exe** — Windows VST3 installer
-- **CleanFeed-4.0-Windows-VST3.zip** — VST3 folder + README, manual install
+- **CleanFeed-4.0-Windows-Setup.exe** — Windows VST3 installer (64-bit Setup + x64 loader)
+- **CleanFeed-4.0-Windows-Setup-NoLoader.zip** — fallback installer; extract and run
+  `Setup.exe` (no Setup Loader, nothing copied to / executed from `%TEMP%`)
+- **CleanFeed-4.0-Windows-VST3.zip** — VST3 folder + `Install.bat` + README, manual install
 
 The packages are unsigned test builds: macOS may ask for right-click → Open / Privacy &
 Security permission; Windows SmartScreen shows “unknown publisher” (More info → Run
 anyway). Old releases (last: v3.6.0) and existing tags are untouched.
+
+**Windows Error 267 (“The directory name is invalid”) in Setup:** the standard Inno
+loader copies its engine to `%TEMP%` and runs it; some security policies, antivirus or
+redirected/broken TEMP dirs block that. Use `CleanFeed-4.0-Windows-Setup-NoLoader.zip`
+(extract all files to a local folder, run `Setup.exe`), or the VST3 zip
+(`Install.bat` → Run as administrator, or copy the `CleanFeed.vst3` folder to
+`C:\Program Files\Common Files\VST3\`). Also try copying the installer to `C:\` and
+running as administrator. CI silently installs both the standard and NoLoader builds on
+a clean Windows runner before uploading.
 
 ## Project layout
 
