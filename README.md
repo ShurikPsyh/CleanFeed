@@ -264,14 +264,15 @@ The packages are unsigned test builds: macOS may ask for right-click → Open / 
 Security permission; Windows SmartScreen shows “unknown publisher” (More info → Run
 anyway). Old releases (last: v3.6.0) and existing tags are untouched.
 
-**Windows Error 267 (“The directory name is invalid”) in Setup:** the standard Inno
-loader copies its engine to `%TEMP%` and runs it; some security policies, antivirus or
-redirected/broken TEMP dirs block that. Use `CleanFeed-4.0-Windows-Setup-NoLoader.zip`
-(extract all files to a local folder, run `Setup.exe`), or the VST3 zip
-(`Install.bat` → Run as administrator, or copy the `CleanFeed.vst3` folder to
-`C:\Program Files\Common Files\VST3\`). Also try copying the installer to `C:\` and
-running as administrator. CI silently installs both the standard and NoLoader builds on
-a clean Windows runner before uploading.
+**Windows Error 267 (“The directory name is invalid”) in Setup:** the Inno Setup loader
+copies its engine to `%TEMP%` and runs it; some security policies, antivirus or
+redirected/broken TEMP dirs block that. The standard installer now uses a 64-bit loader;
+if it still reports Error 267, use `CleanFeed-4.0-Windows-Setup-NoLoader.zip` (extract
+all files to a local folder, run `Setup.exe` — nothing is copied to/executed from TEMP),
+or the VST3 zip (`Install.bat` → Run as administrator, or copy the `CleanFeed.vst3`
+folder to `C:\Program Files\Common Files\VST3\`). Also try copying the installer to
+`C:\` and running as administrator. CI silently installs both the standard and NoLoader
+builds on a clean Windows runner and verifies the installed VST3.
 
 ## Project layout
 

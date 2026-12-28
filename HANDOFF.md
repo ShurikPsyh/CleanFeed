@@ -11,18 +11,25 @@ VST3 + AU (macOS) и VST3 (Windows), JUCE 9.0.6, CMake.
 - Репозиторий: `https://github.com/ShurikPsyh/CleanFeed` (remote `origin`, ветка `main`)
 - Вендор: **Shorokhov Audio** · код: `ClnF` / `Shrk` · bundle: `com.shorokhov.cleanfeed`
 - VST3 категории: `Fx`, `Restoration` (в Reaper подкатегории не показываются — это его особенность, не баг)
-- Текущая версия в исходниках: **4.0** (код в `main`, HEAD `8d2b7f6`; сборка для Reaper;
+- Текущая версия в исходниках: **4.0** (код в `main`, HEAD `2c6f308`; сборка для Reaper;
   GitHub-релиз НЕ создавать — пользователь ещё тестирует). 3.9.18–3.9.27 — локальные коммиты.
 - Последний публичный релиз — **v3.6.0** (старый, не рекомендуется). Теги v3.7.0+ остались, но релизы удалены — **не публиковать без явного согласия**.
-- **Публикация 4.0:** запушено в `main` (HEAD `7cf509e`, 24.12.2026) — **без тега и релиза**;
-  старые теги/релизы не тронуты. CI run **51497566155**: Windows-джоба **success** (артефакты
-  `CleanFeed-4.0-Windows-Setup.exe`, `CleanFeed-4.0-Windows-VST3.zip` скачаны в `dist/`);
-  macOS-джоба отменяется GitHub-ом в очереди (`macos-latest` ждал 15 мин; `macos-14` отменён
-  мгновенно — видимо, лейбл недоступен), перезапуски не помогли; это инфраструктура раннеров,
-  не код. Workflow возвращён на `macos-latest`; локально universal macOS pkg/zip собраны и лежат
-  в `dist/` (тот же код, arm64+x86_64, проверены). Windows-артефакты взяты из run 51501170444.
-  Токен в keychain исправлен (был сохранён с угловыми скобками `<ghp_…>`; теперь 40 символов).
-  `dist/` в .gitignore; установщики не коммитятся.
+- **Публикация 4.0:** запушено в `main` (HEAD `2c6f308`, 28.12.2026) — **без тега и релиза**;
+  старые теги/релизы не тронуты. Токен в keychain исправлен (был с угловыми скобками `<ghp_…>`).
+  Windows-джобы зелёные; macOS-джоба отменяется GitHub-ом в очереди (`macos-latest` ждал 15 мин;
+  `macos-14` отменён мгновенно — лейбл недоступен), это инфраструктура раннеров, не код.
+  Workflow на `macos-latest`; локально universal macOS pkg/zip собраны и лежат в `dist/`
+  (arm64+x86_64, установлены, auval OK). `dist/` в .gitignore; установщики не коммитятся.
+- **Windows Error 267 (28.12.2026):** первый Setup (32-битный SetupLdr) у пользователя упал:
+  «Unable to execute file in the temporary directory… Error 267: Неверно задано имя папки».
+  Причина — загрузчик Inno распаковывает движок в `%TEMP%` и запускает его (политики/антивирус/
+  TEMP/запуск из сети). Исправлено: `UseSetupLdr=x64` (64-битный загрузчик; `SetupArchitecture`
+  в Inno 6.7.1 не поддерживается — убрана); fallback `-NoLoader.zip` (`UseSetupLdr=no`;
+  `Setup.exe` + `Setup-0.bin`/`Setup-1.bin`, ничего не копируется/запускается из TEMP);
+  в VST3-zip добавлен `Install.bat` (Run as administrator); README описывает Error 267.
+  CI run **52383480850** (Windows, **success**): оба установщика молча установлены на Windows-
+  раннере, VST3 проверен по пути `C:\Program Files\Common Files\VST3\CleanFeed.vst3\Contents\x86_64-win\CleanFeed.vst3`.
+  Артефакты скачаны в `dist/`; SHA256 — `dist/CleanFeed-4.0-SHA256SUMS.txt`.
 
 ## Правила работы (важно)
 
@@ -262,24 +269,19 @@ y — дБ на шкале 0…−50; soft слегка приподнят (ми
 - **README/HANDOFF** обновлены под 4.0; версия в CMake/UI — **4.0**.
 - **Артефакты 4.0 в `dist/`** (SHA256 — в `dist/CleanFeed-4.0-SHA256SUMS.txt`):
   `CleanFeed-4.0-macOS.pkg` (universal VST3+AU, unsigned), `CleanFeed-4.0-macOS-VST3-AU.zip`,
-  `CleanFeed-4.0-Windows-Setup.exe`, `CleanFeed-4.0-Windows-Setup-NoLoader.zip`,
-  `CleanFeed-4.0-Windows-VST3.zip` (с `Install.bat`).
-- **Фикс Windows-установщика (Error 267 «The directory name is invalid»):** первый Setup
-  (32-битный SetupLdr) у пользователя упал на распаковке движка в `%TEMP%`; вероятные причины —
-  политики/антивирус/редирект TEMP, запуск из сети/Telegram. Сделано: (1) стандартный Setup теперь
-  `SetupArchitecture=x64` + `UseSetupLdr=x64` (без 32-битного temp-хелпера); (2) fallback
-  `-NoLoader.zip`: `Setup.exe` + `Setup-0.bin` + `Setup-1.bin`, `UseSetupLdr=no` — вообще без
-  копирования/запуска из TEMP; (3) в VST3-zip добавлен `Install.bat` (Run as administrator);
-  (4) CI молча ставит standard и NoLoader на Windows-раннере и проверяет путь VST3; (5) README
-  объясняет Error 267 и варианты. Версия/код плагина не менялись (4.0). CI run для фикса:
-  https://github.com/ShurikPsyh/CleanFeed/actions/runs/52382592614 (Windows; macOS-раннеры
-  по-прежнему в очереди/отменяются GitHub-ом).
+  `CleanFeed-4.0-Windows-Setup.exe` (x64 PE32+, Inno, **проверен silent-install в CI**),
+  `CleanFeed-4.0-Windows-Setup-NoLoader.zip` (fallback без TEMP; **проверен в CI**),
+  `CleanFeed-4.0-Windows-VST3.zip` (VST3 + `Install.bat` + README).
+  CI run: https://github.com/ShurikPsyh/CleanFeed/actions/runs/52383480850
 
 ## Что дальше (план)
 
-1. Пользователь тестирует **4.0** (macOS VST3+AU установлен; установщики — pkg/zip и Windows exe).
-2. Пуш в `main` (без тега/релиза) → CI собирает macOS pkg/zip + Windows Setup/zip; скачать
-   артефакты, проверить Windows-установщик на Windows; не создавать релиз, пока тестируем.
+1. Пользователь тестирует **4.0** (macOS VST3+AU установлен; Windows — новый
+   `CleanFeed-4.0-Windows-Setup.exe` (x64), при Error 267 — `-NoLoader.zip`, запасной — VST3-zip
+   с `Install.bat`). Проверить установку/работу в Reaper; сообщить результат.
+2. Пуш в `main` (без тега/релиза) выполнен; CI Windows зелёный; macOS-раннеры GitHub пока
+   отменяют джобу — локальные universal pkg/zip в `dist/`; при освобождении раннера macOS-артефакт
+   появится в Actions. Релиз не создавать, пока тестируем.
 3. Дальше: улучшение гармонической гребёнки (рок-вокал/гитары) — стационарность/spectral flux;
    полировка UI по отзывам.
 4. Идеи на потом: AAX, пресеты, ring-out помощник, проверка именования (CleanFeed vs cleanfeed.net).
