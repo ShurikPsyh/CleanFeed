@@ -61,32 +61,44 @@ jobs:
         run: |
           $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(CleanFeed VERSION ([0-9.]+)').Matches[0].Groups[1].Value
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          # 1) standard installer: x64 Setup + x64 SetupLdr
+          & $iscc "/DAppVersion=$ver" "/O$PWD\dist" "packaging\windows\CleanFeed.iss"
+          # 2) no-loader fallback: Setup.exe runs directly (nothing in TEMP)
+          New-Item -ItemType Directory -Force -Path "dist\noldr" | Out-Null
+          & $iscc "/DAppVersion=$ver" "/DNoSetupLdr" "/O$PWD\dist\noldr" "packaging\windows\CleanFeed.iss"
+          Copy-Item packaging\windows\README.txt "dist\noldr\README.txt"
+          Compress-Archive -Path "dist\noldr\*" -DestinationPath "dist\CleanFeed-$ver-Windows-Setup-NoLoader.zip" -Force
+          # 3) manual zip: VST3 folder + Install.bat + README
           New-Item -ItemType Directory -Force -Path pkg | Out-Null
           Copy-Item -Recurse Build/CleanFeed_artefacts/Release/VST3/CleanFeed.vst3 pkg/
-          $readme = @"
-          CleanFeed $ver - Feedback Suppressor (Windows VST3, x86_64)
-          ===========================================================
-
-          Unsigned test build, not a public release.
-
-          INSTALL (installer)
-            Run CleanFeed-$ver-Windows-Setup.exe and follow the wizard. It copies
-            the VST3 bundle into C:\Program Files\Common Files\VST3\CleanFeed.vst3
-            and creates an uninstaller (Apps & features -> CleanFeed).
-
-          INSTALL (zip)
-            Unpack the whole CleanFeed.vst3 FOLDER into:
-                C:\Program Files\Common Files\VST3\
-            Result: C:\Program Files\Common Files\VST3\CleanFeed.vst3\Contents\...
-            Note: .vst3 is a FOLDER, not a single file.
-
-          Restart the DAW. Plug-in: FX -> Restoration -> CleanFeed (Shorokhov Audio).
-          If SmartScreen warns about an unknown publisher, choose More info -> Run anyway.
-          "@
-          Set-Content pkg/README.txt -Value $readme -Encoding UTF8
+          Copy-Item packaging\windows\Install.bat pkg/Install.bat
+          Copy-Item packaging\windows\README.txt pkg/README.txt
           Compress-Archive -Path pkg/* -DestinationPath "dist/CleanFeed-$ver-Windows-VST3.zip" -Force
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/O$PWD\dist" "packaging\windows\CleanFeed.iss"
-          Get-ChildItem dist | Format-Table Name, Length
+          Get-ChildItem dist -File | Format-Table Name, Length
+
+      - name: Test Windows installers silently (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(CleanFeed VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $vst = "C:\Program Files\Common Files\VST3\CleanFeed.vst3\Contents\x86_64-win\CleanFeed.vst3"
+          $un  = "C:\Program Files\CleanFeed\unins000.exe"
+          # standard installer
+          $log = Join-Path $env:TEMP "cf-standard.log"
+          $p = Start-Process -FilePath "$PWD\dist\CleanFeed-$ver-Windows-Setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/LOG=$log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -ErrorAction SilentlyContinue; throw "Standard installer failed: $($p.ExitCode)" }
+          if (!(Test-Path $vst)) { throw "Standard installer did not place the VST3" }
+          Write-Host "Standard installer OK: $vst"
+          if (Test-Path $un) { Start-Process -FilePath $un -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait | Out-Null }
+          Start-Sleep -Seconds 3
+          if (Test-Path "C:\Program Files\Common Files\VST3\CleanFeed.vst3") { Remove-Item -Recurse -Force "C:\Program Files\Common Files\VST3\CleanFeed.vst3" -ErrorAction SilentlyContinue }
+          # no-loader fallback
+          $log2 = Join-Path $env:TEMP "cf-noldr.log"
+          $p2 = Start-Process -FilePath "$PWD\dist\noldr\Setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/LOG=$log2" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { Get-Content $log2 -ErrorAction SilentlyContinue; throw "No-loader installer failed: $($p2.ExitCode)" }
+          if (!(Test-Path $vst)) { throw "No-loader installer did not place the VST3" }
+          Write-Host "No-loader installer OK: $vst"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
