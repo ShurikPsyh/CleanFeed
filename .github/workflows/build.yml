@@ -64,9 +64,11 @@ jobs:
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           # 1) standard installer: x64 Setup + x64 SetupLdr
           & $iscc "/DAppVersion=$ver" "/O$PWD\dist" "packaging\windows\CleanFeed.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno compile (standard) failed: $LASTEXITCODE" }
           # 2) no-loader fallback: Setup.exe runs directly (nothing in TEMP)
           New-Item -ItemType Directory -Force -Path "dist\noldr" | Out-Null
           & $iscc "/DAppVersion=$ver" "/DNoSetupLdr" "/O$PWD\dist\noldr" "packaging\windows\CleanFeed.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno compile (NoLoader) failed: $LASTEXITCODE" }
           Copy-Item packaging\windows\README.txt "dist\noldr\README.txt"
           Compress-Archive -Path "dist\noldr\*" -DestinationPath "dist\CleanFeed-$ver-Windows-Setup-NoLoader.zip" -Force
           # 3) manual zip: VST3 folder + Install.bat + README

@@ -29,11 +29,9 @@ UninstallDisplayName=CleanFeed {#AppVersion}
 ; NoLoader build: no SetupLdr at all — Setup.exe runs directly, nothing is
 ; copied to or executed from the TEMP directory (works around Error 267).
 #ifndef NoSetupLdr
-  SetupArchitecture=x64
   UseSetupLdr=x64
   OutputBaseFilename=CleanFeed-{#AppVersion}-Windows-Setup
 #else
-  SetupArchitecture=x64
   UseSetupLdr=no
   OutputBaseFilename=Setup
 #endif
